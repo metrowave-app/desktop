@@ -1,0 +1,46 @@
+[package]
+name = "metrowave"
+version = "1.0.0"
+description = "MetroWave for Windows and Linux"
+edition = "2021"
+license = "MIT AND GPL-3.0-only"
+repository = "https://github.com/metrowave-app/desktop"
+publish = false
+
+[lib]
+name = "metrowave_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "metrowave"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+discord-rich-presence = "1.2.0"
+futures-util = "0.3"
+mime_guess = "2"
+open = "5"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "gzip", "brotli", "stream", "charset"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sys-locale = "0.3"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+time = "0.3"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+url = "2"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true

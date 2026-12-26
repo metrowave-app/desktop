@@ -1,0 +1,19 @@
+/* MetroWave Desktop - additions for a window with a mouse. GPL-3.0 */
+.volume { display: none; align-items: center; gap: 4px; cursor: default; }
+.volume .icon-btn { width: 40px; height: 40px; color: inherit; }
+.volume input { width: 110px; accent-color: var(--primary); cursor: pointer; }
+.player-controls > .volume { display: flex; margin-top: 14px; }
+.player-controls > .volume input { flex: 1; width: auto; }
+@media (min-width: 840px) { .mini > .volume { display: flex; } .mini { max-width: 960px; } }
+
+.keys { display: flex; gap: 6px; flex: none; }
+kbd { min-width: 28px; padding: 3px 8px; border-radius: 8px; background: var(--surface-container-highest); color: var(--on-surface-variant); font: 500 12px/18px system-ui, sans-serif; text-align: center; }
+
+.scroll-btn { position: fixed; z-index: 8; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-container-highest); color: var(--on-surface); box-shadow: 0 2px 10px #0006; opacity: 0; pointer-events: none; transition: opacity .15s, background .2s; }
+.scroll-btn.show { opacity: 1; pointer-events: auto; }
+.scroll-btn:hover { background: var(--primary); color: var(--on-primary); }
+.scroll-btn.back .ic { transform: scaleX(-1); }
+.player-open .scroll-btn { display: none; }
+
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--on-surface-variant) 45%, transparent) transparent; }
+.carousel, .song-grid, .dial-pager, .chips, .lyrics { scrollbar-width: none; }
