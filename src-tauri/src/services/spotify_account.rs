@@ -1,12 +1,7 @@
 //! The listener's Spotify account: playlists, liked songs, top tracks and search. Port of the
 //! Kotlin app's `spotlib`. Spotify is only asked for titles, the music is matched on other services.
 
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::{Method, StatusCode};
 use hmac::{Hmac, Mac};
@@ -16,15 +11,14 @@ use sha1::Sha1;
 use tokio::sync::Mutex;
 use url::Url;
 
-use super::{error, reply, Failure, Outcome};
+use super::{error, reply, session_file::SessionFile, Failure, Outcome};
 use crate::{
     net::Net,
     server::{App, Params},
 };
 
-pub const LOGIN_URL: &str = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
-pub const HOME: &str = "https://open.spotify.com/";
-pub const COOKIE: &str = "sp_dc";
+const HOME: &str = "https://open.spotify.com/";
+const COOKIE: &str = "sp_dc";
 
 // Values of Spotify's web player, the same as in the Kotlin app.
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0";
@@ -84,33 +78,14 @@ struct State {
 }
 
 pub struct Account {
-    file: Option<PathBuf>,
+    file: SessionFile,
     state: Mutex<State>,
 }
 
 impl Account {
-    pub fn load(file: Option<PathBuf>) -> Self {
-        let saved = file.as_ref().and_then(|f| fs::read(f).ok()).and_then(|raw| serde_json::from_slice(&raw).ok());
+    pub fn load(file: SessionFile) -> Self {
+        let saved = file.load();
         Self { file, state: Mutex::new(State { saved, ..State::default() }) }
-    }
-
-    /// The session opens the whole account, so other users of the computer may not read the file.
-    fn store(&self, saved: Option<&Saved>) {
-        let Some(file) = &self.file else { return };
-        let Some(raw) = saved.and_then(|s| serde_json::to_vec(s).ok()) else {
-            let _ = fs::remove_file(file);
-            return;
-        };
-        if let Some(dir) = file.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        if let Ok(mut out) = options.open(file) {
-            let _ = out.write_all(&raw);
-        }
     }
 
     /// Checks a session from the login window and keeps it if Spotify accepts it.
@@ -127,14 +102,14 @@ impl Account {
         if let Some(saved) = &mut state.saved {
             saved.name = text("name").or_else(|| text("username"));
             saved.avatar = avatar;
-            self.store(Some(saved));
+            self.file.save(saved);
         }
         true
     }
 
     pub async fn disconnect(&self) {
         *self.state.lock().await = State::default();
-        self.store(None);
+        self.file.delete();
     }
 
     /// Access and client token, renewed when needed.
@@ -346,10 +321,6 @@ pub async fn call(app: &App, method: &Method, route: &str, params: &Params) -> O
         ("GET", "status") => {
             let saved = account.state.lock().await.saved.clone();
             return Ok(reply(StatusCode::OK, &json!({ "connected": saved.is_some(), "name": saved.as_ref().and_then(|s| s.name.as_ref()), "avatar": saved.as_ref().and_then(|s| s.avatar.as_ref()) })));
-        }
-        ("POST", "login") => {
-            app.spotify_login.notify_one();
-            return Ok(reply(StatusCode::OK, &json!({ "ok": true })));
         }
         ("POST", "logout") => {
             account.disconnect().await;

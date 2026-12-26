@@ -1,7 +1,7 @@
 /* MetroWave Desktop - home, search, library and detail screens. GPL-3.0 */
 import { h, icon, t, on, bind, emit, settings, lib, save, time, compact, artistLine, slim, isSaved, toggleSaved, isDownloaded, isLiked } from './core.js';
 import { P, current, playSongs, playSong, download, removeDownload, related } from './player.js';
-import { soundCloud, youTube, addons, collection, parseLink, loadLink, visible, scAccount, spAccount, deadline } from './api.js';
+import { soundCloud, youTube, addons, collection, parseLink, loadLink, visible, scAccount, spAccount, ytAccount, deadline } from './api.js';
 import { row, card, carousel, songGrid, sectionTitle, chips, sentinel, artwork, iconBtn, button, spinner, empty, failed, dropdown, go, press, keyable, itemMenu, openItem, newPlaylist, playlistItem, prompt, dialog, toast, share, artistShape, menuRow, sheet, renamePlaylist, choose } from './ui.js';
 
 /* ---------- Top bars ---------- */
@@ -16,7 +16,7 @@ function sourceMenu(small) {
   };
   el.addEventListener('click', () => dropdown(el, [
     ...SOURCES.map(([id, key, ic]) => ({ icon: ic, label: t(key), active: id === settings.mobileMusicSearchSource, run: () => (settings.mobileMusicSearchSource = id) })), '-',
-    { icon: 'Brand.SoundCloud', label: t('soundcloud_account'), run: () => go({ name: 'settings', page: 'soundcloud' }) }, { icon: 'Outlined.Settings', label: t('integrations'), run: () => go({ name: 'settings', page: 'integrations' }) },
+    { icon: 'Outlined.AccountCircle', label: t('x_accounts'), run: () => go({ name: 'settings', page: 'accounts' }) }, { icon: 'Outlined.Settings', label: t('integrations'), run: () => go({ name: 'settings', page: 'integrations' }) },
   ]));
   sync();
   return bind(el, 'setting:mobileMusicSearchSource', sync);
@@ -105,7 +105,7 @@ function shelfView(s) {
     s.grid || (all && s.list) ? songGrid(items) : carousel(items));
 }
 const CATALOGUE = { sc: soundCloud, yt: youTube, sp: spAccount };
-const spotifySignIn = () => empty('Brand.Spotify', t('import_provider_spotify'), t('x_sp_why'), h('div.btn-row', {}, button(t('x_sp_sign_in'), () => spAccount.login(), 'filled'), button(t('x_import_link'), importLink, 'tonal')));
+const spotifySignIn = () => empty('Brand.Spotify', t('import_provider_spotify'), t('x_sp_why'), h('div.btn-row', {}, button(t('x_sign_in'), () => spAccount.login(), 'filled'), button(t('x_import_link'), importLink, 'tonal')));
 async function spotifyHome(box, alive) {
   if (!spAccount.connected) return box.replaceChildren(spotifySignIn());
   box.replaceChildren(h('div.center', {}, spinner()));
@@ -196,6 +196,9 @@ export function home() {
   pullToRefresh(el, load);
   on('setting:mobileMusicSearchSource', (s) => s !== loadedFor && ((chip = null), load()));
   on('spotify', () => settings.mobileMusicSearchSource === 'SPOTIFY' && load());
+  // The first answer about the account may arrive before or after the page was loaded.
+  let personal = ytAccount.connected;
+  on('youtube', () => personal !== ytAccount.connected && ((personal = ytAccount.connected), /AUTO|YOUTUBE_MUSIC/.test(settings.mobileMusicSearchSource) && load()));
   on('library', (k) => ['pinned', 'hidden', 'blocked', 'playlists', 'history'].includes(k) && paintLocal());
   addEventListener('online', () => !sections.length && load());
   load();
@@ -411,10 +414,12 @@ export function library() {
     const add = (p) => ((remote = [...remote, ...p]), paint());
     if (settings.soundCloudSession) scAccount.playlists().then(add).catch(() => {});
     if (spAccount.connected) spAccount.playlists().then(add).catch(() => {});
+    if (ytAccount.connected) ytAccount.playlists().then(add).catch(() => {});
   };
   on('setting', (k) => /^library|^show.*Playlist$/.test(k) && (paintHead(), paint()));
   on('setting:soundCloudSession', () => (account(), paint()));
   on('spotify', () => (account(), paint()));
+  on('youtube', () => (account(), paint()));
   on('library', (k) => ['liked', 'playlists', 'saved', 'downloads'].includes(k) && paint());
   paintHead();
   paint();

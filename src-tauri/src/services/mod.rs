@@ -3,11 +3,14 @@
 pub mod addon;
 pub mod discord;
 pub mod images;
+pub mod login;
 pub mod lyrics;
+pub mod session_file;
 pub mod soundcloud;
 pub mod spotify;
 pub mod spotify_account;
 pub mod youtube;
+pub mod youtube_account;
 
 use axum::{
     body::Body,

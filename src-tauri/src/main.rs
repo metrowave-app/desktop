@@ -7,15 +7,15 @@ use metrowave_desktop::{
     net::Net,
     prefs::Prefs,
     server::{self, App, PORT},
-    services::spotify_account::{COOKIE, HOME, LOGIN_URL},
+    services::login::Provider,
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::mpsc};
 
 const DOCUMENTS: [&str; 3] = ["/privacy.html", "/terms.html", "/NOTICE.md"];
 /// Frames of the embedded YouTube player. On Linux they pass through the same check as the window.
@@ -29,7 +29,7 @@ struct Words {
     keep: &'static str,
     quit: &'static str,
     port_busy: &'static str,
-    spotify: &'static str,
+    sign_in: &'static str,
 }
 
 fn words() -> Words {
@@ -42,7 +42,7 @@ fn words() -> Words {
             keep: "Zamykaj okno do zasobnika",
             quit: "Zakończ",
             port_busy: "MetroWave nie może się uruchomić, bo inny program zajmuje port 41837. Zamknij go i spróbuj ponownie.",
-            spotify: "Zaloguj się do Spotify",
+            sign_in: "Logowanie:",
         }
     } else {
         Words {
@@ -53,7 +53,7 @@ fn words() -> Words {
             keep: "Close window to tray",
             quit: "Quit",
             port_busy: "MetroWave cannot start because another program is using port 41837. Close it and try again.",
-            spotify: "Sign in to Spotify",
+            sign_in: "Sign in:",
         }
     }
 }
@@ -147,50 +147,78 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Opens Spotify's own login page whenever the interface asks for it. The password is typed there
-/// and never seen here. The window is private: closing it forgets everything but the session.
-async fn spotify_logins(app: AppHandle, service: Arc<App>) {
-    loop {
-        service.spotify_login.notified().await;
-        let main = app.clone();
-        let window = WebviewWindowBuilder::new(&app, "spotify", WebviewUrl::External(Url::parse(LOGIN_URL).expect("valid address")))
-            .title(words().spotify)
-            .inner_size(520.0, 760.0)
-            .center()
-            .incognito(true)
-            .on_navigation(move |url| {
-                if url.host_str() == Some("accounts.google.com") {
-                    // Google refuses to sign in inside other programs.
-                    command(&main, "spotify-google");
-                    return false;
-                }
-                url.scheme() == "https" || url.scheme() == "about"
-            })
-            .on_new_window(|_, _| NewWindowResponse::Deny)
-            .build();
-        let window = match window {
-            Ok(window) => window,
+/// Opens the login page of a service whenever the interface asks for it. The password is typed on the
+/// service's own page and never seen here. The window is private: closing it forgets everything.
+async fn logins(app: AppHandle, service: Arc<App>, mut wanted: mpsc::UnboundedReceiver<Provider>) {
+    while let Some(provider) = wanted.recv().await {
+        if let Some(window) = app.get_webview_window(provider.id()) {
+            let _ = window.set_focus();
+            continue;
+        }
+        match login_window(&app, provider) {
+            Ok(window) => {
+                tauri::async_runtime::spawn(await_session(app.clone(), service.clone(), provider, window));
+            }
             Err(error) => {
-                eprintln!("spotify window: {error}");
-                command(&app, "spotify-failed");
-                continue;
+                eprintln!("{} window: {error}", provider.id());
+                command(&app, &format!("{}-failed", provider.id()));
+            }
+        }
+    }
+}
+
+fn login_window(app: &AppHandle, provider: Provider) -> tauri::Result<WebviewWindow> {
+    let main = app.clone();
+    let title = format!("{} {}", words().sign_in, provider.name());
+    let builder = WebviewWindowBuilder::new(app, provider.id(), WebviewUrl::External(provider.login_url()))
+        .title(&title)
+        .inner_size(520.0, 760.0)
+        .center()
+        .incognito(true)
+        .initialization_script(provider.script())
+        .on_navigation(move |url| {
+            if provider.dead_end(url) {
+                command(&main, "login-dead-end");
+                return false;
+            }
+            url.scheme() == "https" || url.scheme() == "about"
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    let main = app.clone();
+    // The title always tells which site is asking for the password.
+    builder
+        .on_page_load(move |window, page| {
+            let host = page.url().host_str().unwrap_or("").to_owned();
+            let _ = window.set_title(&format!("{title} - {host}"));
+            if provider == Provider::YouTube && page.url().path().contains("/rejected") {
+                command(&main, "youtube-rejected");
+            }
+        })
+        .build()
+}
+
+async fn await_session(app: AppHandle, service: Arc<App>, provider: Provider, window: WebviewWindow) {
+    let home = provider.home();
+    while app.get_webview_window(provider.id()).is_some() {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        // Google sets its cookies before YouTube has finished signing in.
+        if provider == Provider::YouTube && window.url().ok().and_then(|u| u.host_str().map(str::to_owned)).as_deref() != Some("music.youtube.com") {
+            continue;
+        }
+        let cookies: Vec<(String, String)> =
+            window.cookies_for_url(home.clone()).unwrap_or_default().iter().map(|c| (c.name().to_owned(), c.value().to_owned())).collect();
+        let Some(session) = provider.session(&cookies) else { continue };
+        let accepted = match provider {
+            Provider::Spotify => service.spotify.connect(&service.net, session).await,
+            Provider::YouTube => service.youtube.connect(&service, &session).await.map_err(|e| eprintln!("youtube sign-in: {e}")).is_ok(),
+            Provider::SoundCloud => {
+                *service.soundcloud_token.lock().unwrap() = Some(session);
+                true
             }
         };
-        let home = Url::parse(HOME).expect("valid address");
-        while app.get_webview_window("spotify").is_some() {
-            tokio::select! {
-                () = tokio::time::sleep(Duration::from_millis(800)) => {}
-                () = service.spotify_login.notified() => {
-                    let _ = window.set_focus();
-                }
-            }
-            let cookies = window.cookies_for_url(home.clone()).unwrap_or_default();
-            let Some(session) = cookies.iter().find(|c| c.name() == COOKIE && !c.value().is_empty()) else { continue };
-            let accepted = service.spotify.connect(&service.net, session.value().to_owned()).await;
-            let _ = window.destroy();
-            command(&app, if accepted { "spotify-connected" } else { "spotify-failed" });
-            break;
-        }
+        let _ = window.destroy();
+        command(&app, &format!("{}-{}", provider.id(), if accepted { "connected" } else { "failed" }));
+        return;
     }
 }
 
@@ -244,7 +272,7 @@ fn main() {
             tauri_plugin_window_state::StateFlags::SIZE
                 | tauri_plugin_window_state::StateFlags::POSITION
                 | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-        ).with_denylist(&["spotify"]).build())
+        ).with_denylist(&["spotify", "soundcloud", "youtube"]).build())
         .setup(|app| {
             let handle = app.handle().clone();
             let listener = match tauri::async_runtime::block_on(TcpListener::bind(("127.0.0.1", PORT))) {
@@ -260,9 +288,10 @@ fn main() {
             // Development builds can talk to a stand-in for the music services.
             #[cfg(debug_assertions)]
             let net = std::env::var("METROWAVE_MIRROR").map_or_else(|_| Net::new(), |base| Net::mirrored(&base))?;
-            let service = Arc::new(App::new(net, PORT, app.path().app_config_dir().ok()));
+            let (sender, wanted) = mpsc::unbounded_channel();
+            let service = Arc::new(App::new(net, PORT, app.path().app_config_dir().ok(), sender));
             tauri::async_runtime::spawn(server::run(listener, service.clone()));
-            tauri::async_runtime::spawn(spotify_logins(handle.clone(), service));
+            tauri::async_runtime::spawn(logins(handle.clone(), service, wanted));
 
             let prefs = Arc::new(Prefs::load(app.path().app_config_dir()?.join("desktop.json")));
             let tray = create_tray(&handle, prefs.clone());
@@ -275,7 +304,7 @@ fn main() {
                 let target = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::Destroyed = event {
-                        // An open Spotify login would otherwise keep the program running.
+                        // An open login window would otherwise keep the program running.
                         target.app_handle().exit(0);
                     }
                     if let WindowEvent::CloseRequested { api, .. } = event {

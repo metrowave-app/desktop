@@ -1,6 +1,6 @@
 /* MetroWave Desktop - music sources: SoundCloud, YouTube Music, Spotify links, add-ons, lyrics. GPL-3.0 */
 import { API } from './config.js';
-import { settings, lib, locale, t, artistLine, emit } from './core.js';
+import { settings, lib, locale, t, artistLine, emit, on } from './core.js';
 
 class HttpError extends Error {
   constructor(status) {
@@ -201,8 +201,18 @@ export const soundCloud = {
   },
 };
 
-/* SoundCloud account (token login, like the app's token option) */
+/** Opens the service's own login page in a separate window. */
+const openLogin = (name) => getJson(`${API}/api/login/${name}`, { method: 'POST' });
+
+/* SoundCloud account */
 export const scAccount = {
+  login: () => openLogin('soundcloud'),
+  /** Takes the token from the login window, which hands it over once. */
+  async finish() {
+    const { token } = await getJson(`${API}/api/login/soundcloud`);
+    if (!token) throw new Error('token');
+    await scAccount.connect(token);
+  },
   async connect(token) {
     const me = await sc('me', {}, token);
     settings.soundCloudProfile = { id: me.id, name: me.username, avatar: me.avatar_url };
@@ -228,9 +238,19 @@ export const scAccount = {
 async function yt(endpoint, body, params) {
   const [hl, region] = (settings.contentLanguage === 'SYSTEM' ? navigator.language || locale : settings.contentLanguage).split('-');
   const gl = settings.contentCountry === 'SYSTEM' ? region?.toUpperCase() : settings.contentCountry;
-  return getJson(`${API}/api/yt/${endpoint}${params ? '?' + new URLSearchParams(params) : ''}`, {
+  const ask = () => getJson(`${API}/api/yt/${endpoint}${params ? '?' + new URLSearchParams(params) : ''}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, hl, ...(gl ? { gl } : {}) }),
   });
+  try {
+    return await ask();
+  } catch (error) {
+    if (error.status !== 401 || !ytAccount.profile) throw error;
+    // The session ended. The program has already forgotten it, so the same page loads without an account.
+    ytAccount.profile = null;
+    emit('youtube');
+    emit('toast', t('x_yt_expired'));
+    return ask();
+  }
 }
 /** Every object stored under `key`, in document order. */
 function find(node, key, out = []) {
@@ -389,6 +409,30 @@ export const youTube = {
   },
 };
 
+/* ================= YouTube Music account ================= */
+export const ytAccount = {
+  profile: null,
+  get connected() { return !!ytAccount.profile; },
+  login: () => openLogin('youtube'),
+  async refresh() {
+    const status = await getJson(`${API}/api/yt-account/status`).catch(() => null);
+    ytAccount.profile = status?.connected ? { name: status.name || 'YouTube Music', avatar: status.avatar } : null;
+    emit('youtube');
+  },
+  async logout() {
+    await getJson(`${API}/api/yt-account/logout`, { method: 'POST' });
+    await ytAccount.refresh();
+  },
+  liked: () => ({ id: 'LM', type: 'playlist', src: 'yt', title: `YouTube Music: ${t('liked_songs')}`, artists: [], subtitle: t('playlist') }),
+  async playlists() {
+    const page = ytSections(await yt('browse', { browseId: 'FEmusic_liked_playlists' }));
+    // "SE" are saved podcast episodes.
+    const own = page.sections.flatMap((s) => s.items).filter((i) => i.type === 'playlist' && i.id !== 'LM' && i.id !== 'SE');
+    return [ytAccount.liked(), ...uniq(own)];
+  },
+};
+for (const event of ['spotify', 'youtube', 'setting:soundCloudProfile']) on(event, () => emit('accounts'));
+
 /* ================= Spotify account =================
    The session stays in the program, this page only sees the profile and the lists. */
 const spItem = (x) => ({
@@ -412,7 +456,7 @@ export const spAccount = {
     spAccount.profile = status?.connected ? { name: status.name || 'Spotify', avatar: status.avatar } : null;
     emit('spotify');
   },
-  login: () => spAccount.call('login', null, 'POST'),
+  login: () => openLogin('spotify'),
   async logout() {
     await spAccount.call('logout', null, 'POST');
     await spAccount.refresh();

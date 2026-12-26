@@ -1,7 +1,10 @@
 //! The local server behind the window. It listens on 127.0.0.1 only and answers only the
 //! interface that it serves itself, so other programs' web pages cannot use it.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     body::{to_bytes, Body},
@@ -10,13 +13,13 @@ use axum::{
     response::Response,
     Router,
 };
-use tokio::{net::TcpListener, sync::Notify};
+use tokio::{net::TcpListener, sync::mpsc};
 use url::form_urlencoded;
 
 use crate::{
     assets,
     net::Net,
-    services::{self, addon, discord::Discord, images, lyrics, soundcloud, spotify, spotify_account, youtube},
+    services::{self, addon, discord::Discord, images, login::{self, Provider}, lyrics, session_file::SessionFile, soundcloud, spotify, spotify_account, youtube, youtube_account},
 };
 
 /// Saved music and settings belong to this address, so the port must never change.
@@ -27,18 +30,22 @@ pub struct App {
     pub soundcloud: soundcloud::Session,
     pub discord: Discord,
     pub spotify: spotify_account::Account,
-    /// Asks the window code to open Spotify's login page.
-    pub spotify_login: Notify,
+    pub youtube: youtube_account::Account,
+    /// Asks the window code to open a login page.
+    pub logins: mpsc::UnboundedSender<Provider>,
+    /// Waits here after a sign-in until the interface takes it.
+    pub soundcloud_token: Mutex<Option<String>>,
     /// Country used for the YouTube Music catalogue when the listener chose none.
     pub country: String,
     host: String,
 }
 
 impl App {
-    /// `data` is the folder for the saved Spotify session. Without it nothing is written.
-    pub fn new(net: Net, port: u16, data: Option<PathBuf>) -> Self {
-        let spotify = spotify_account::Account::load(data.map(|dir| dir.join("spotify.json")));
-        Self { net, spotify, spotify_login: Notify::new(), soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
+    /// `data` is the folder for saved sign-ins. Without it nothing is written.
+    pub fn new(net: Net, port: u16, data: Option<PathBuf>, logins: mpsc::UnboundedSender<Provider>) -> Self {
+        let spotify = spotify_account::Account::load(SessionFile::new(data.as_ref(), "spotify.json"));
+        let youtube = youtube_account::Account::load(SessionFile::new(data.as_ref(), "youtube.json"));
+        Self { net, spotify, youtube, logins, soundcloud_token: Mutex::default(), soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
     }
 }
 
@@ -99,6 +106,8 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
         Some(("sc-follow", id)) => soundcloud::write(&app, method, headers, soundcloud::Kind::Follow, id).await,
         Some(("sc", rest)) => soundcloud::read(&app, method, headers, rest, &params).await,
         Some(("spotify-account", rest)) => spotify_account::call(&app, method, rest, &params).await,
+        Some(("yt-account", rest)) => youtube_account::call(&app, method, rest).await,
+        Some(("login", provider)) => login::call(&app, method, provider).await,
         Some(("yt", endpoint)) => match to_bytes(body, 1 << 20).await {
             Ok(bytes) => youtube::call(&app, method, endpoint, &params, &bytes).await,
             Err(_) => Ok(services::error(StatusCode::PAYLOAD_TOO_LARGE, "size")),

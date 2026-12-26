@@ -44,3 +44,13 @@ kbd { min-width: 28px; padding: 3px 8px; border-radius: 8px; background: var(--s
 .cover[aria-checked=true] { border-radius: 22px; outline-width: 3px; }
 .cover img { width: 100%; height: 100%; object-fit: cover; }
 .cover .art { height: 100%; border-radius: 0; }
+
+/* accounts */
+.accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; padding: 4px 16px 12px; }
+.settings:has(.accounts) { max-width: 1000px; }
+.account { --brand: var(--primary); display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 20px; border-radius: 28px; background: var(--surface-container); }
+.account.spotify { --brand: #1ed760; } .account.soundcloud { --brand: #ff5500; } .account.youtube { --brand: #ff0033; }
+.account-mark { width: 52px; height: 52px; display: grid; place-items: center; clip-path: var(--cookie9); background: color-mix(in srgb, var(--brand) 22%, var(--surface-container-high)); color: color-mix(in srgb, var(--brand) 82%, var(--on-surface)); }
+.account.on .account-mark { background: var(--brand); color: #fff; } .account.spotify.on .account-mark { color: #000; }
+.account-who { display: flex; align-items: center; gap: 12px; min-width: 0; } .account-who > div:last-child { min-width: 0; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }

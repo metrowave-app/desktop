@@ -33,7 +33,7 @@ export function artwork(item, cls = '', size = 226) {
   const fallback = () => box.replaceChildren(icon({ artist: 'Outlined.AccountCircle', album: 'Outlined.Album', playlist: 'Outlined.LibraryMusic' }[item.type] || 'Outlined.MusicNote', 28));
   const ready = item.src === 'local' && coverUrl(item.cover);
   if (ready) box.append(h('img', { src: ready, alt: '', draggable: 'false' }));
-  else if (item.id === 'sp-liked-tracks') box.append(h('img', { src: 'covers/library_cover_liked.webp', alt: '' }));
+  else if ((item.id === 'sp-liked-tracks' || (item.src === 'yt' && item.id === 'LM'))) box.append(h('img', { src: 'covers/library_cover_liked.webp', alt: '' }));
   else if (COVERS[item.auto]) box.append(h('img', { src: `covers/library_cover_${COVERS[item.auto]}.webp`, alt: '' }));
   else if (item.covers?.length >= 4) box.append(h('div.mosaic', {}, item.covers.slice(0, 4).map((u) => h('img', { src: thumb(u, 120), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }))));
   else if (item.thumb || item.covers?.[0]) {
