@@ -1,7 +1,10 @@
 //! Which service the listener wants to sign in to, and what its login page is about.
 //! The windows themselves are opened in `main.rs`.
 
+use std::collections::BTreeMap;
+
 use axum::http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::json;
 use url::Url;
 
@@ -15,29 +18,43 @@ pub enum Provider {
     YouTube,
 }
 
-/// Google and Facebook refuse to sign in inside other programs. SoundCloud also opens Apple in a
-/// second window that never reports back. These buttons are hidden instead of ending in an error.
-const HIDE: &str = r#"(() => {
-  const HOSTS = /(^|\.)(spotify|soundcloud)\.com$/;
-  if (!HOSTS.test(location.hostname)) return;
-  const DEAD = /(^|\.)soundcloud\.com$/.test(location.hostname) ? /google|facebook|apple/i : /google|facebook/i;
-  const style = document.createElement('style');
-  style.textContent = '[data-metrowave-hidden]{display:none!important}';
-  const sweep = () => {
-    if (!style.isConnected) document.documentElement?.append(style);
-    let hidden = false;
-    for (const el of document.querySelectorAll('button, a, [role=button]')) {
-      if (el.dataset.metrowaveHidden) { hidden = true; continue; }
-      const text = el.textContent.trim();
-      const about = [el.dataset.testid, el.getAttribute('aria-label'), el.title, el.className?.toString(), text.length < 60 ? text : ''].join(' ');
-      if (DEAD.test(about)) { el.dataset.metrowaveHidden = hidden = '1'; }
+/// The app's current colours, so that a login window looks like the rest of it.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Theme {
+    #[serde(default)]
+    pub dark: bool,
+    #[serde(default)]
+    colors: BTreeMap<String, String>,
+}
+
+impl Theme {
+    /// The values end up in a script, so only plain names and `#rrggbb` pass.
+    fn checked(mut self) -> Self {
+        self.colors.retain(|name, value| {
+            let hex = value.strip_prefix('#').is_some_and(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+            hex && name.len() < 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        });
+        self
     }
-    if (hidden) for (const el of document.querySelectorAll('span, p, div')) if (!el.children.length && /^(or|lub|albo)$/i.test(el.textContent.trim())) el.dataset.metrowaveHidden = '1';
-  };
-  let due = 0;
-  new MutationObserver(() => { cancelAnimationFrame(due); due = requestAnimationFrame(sweep); }).observe(document, { childList: true, subtree: true });
-  addEventListener('DOMContentLoaded', sweep);
-})();"#;
+    pub fn surface(&self) -> (u8, u8, u8) {
+        let value = self.colors.get("surface").and_then(|v| u32::from_str_radix(&v[1..], 16).ok()).unwrap_or(0x000f_0d12);
+        let [_, r, g, b] = value.to_be_bytes();
+        (r, g, b)
+    }
+}
+
+pub struct Request {
+    pub provider: Provider,
+    pub theme: Theme,
+}
+
+/// Prepares the login page: top bar, colours, and no buttons that end in an error. Google and
+/// Facebook refuse to sign in inside other programs, and SoundCloud opens Apple in a second window
+/// that never reports back.
+pub fn page_script(provider: Provider, theme: &Theme, title: &str, close: &str) -> String {
+    let options = json!({ "id": provider.id(), "title": title, "close": close, "dark": theme.dark, "colors": theme.colors });
+    include_str!("login_page.js").replace("__OPTIONS__", &options.to_string())
+}
 
 impl Provider {
     pub fn parse(name: &str) -> Option<Self> {
@@ -79,9 +96,6 @@ impl Provider {
         };
         Url::parse(address).expect("valid address")
     }
-    pub fn script(self) -> &'static str {
-        if self == Self::YouTube { "" } else { HIDE }
-    }
     /// Sign-ins through these pages cannot finish in this window.
     pub fn dead_end(self, url: &Url) -> bool {
         match self {
@@ -105,12 +119,13 @@ impl Provider {
 }
 
 /// POST opens the login window. GET hands the SoundCloud token to the interface, once.
-pub async fn call(app: &App, method: &Method, name: &str) -> Outcome {
+pub fn call(app: &App, method: &Method, name: &str, body: &[u8]) -> Outcome {
     let Some(provider) = Provider::parse(name) else {
         return Ok(error(StatusCode::NOT_FOUND, "path"));
     };
     if method == Method::POST {
-        let _ = app.logins.send(provider);
+        let theme = serde_json::from_slice::<Theme>(body).unwrap_or_default().checked();
+        let _ = app.logins.send(Request { provider, theme });
         return Ok(reply(StatusCode::OK, &json!({ "ok": true })));
     }
     if method == Method::GET && provider == Provider::SoundCloud {
@@ -132,6 +147,15 @@ mod tests {
         assert_eq!(Provider::SoundCloud.session(&jar(&[("oauth_token", "%222-1-2-abc%22")])).as_deref(), Some("2-1-2-abc"));
         assert_eq!(Provider::YouTube.session(&jar(&[("VISITOR", "v")])), None);
         assert_eq!(Provider::YouTube.session(&jar(&[("SID", "a"), ("SAPISID", "b")])).as_deref(), Some("SID=a; SAPISID=b"));
+    }
+
+    #[test]
+    fn only_colours_reach_the_page() {
+        let theme: Theme = serde_json::from_value(json!({ "dark": true, "colors": { "surface": "#102030", "x": "red;}", "Bad Name": "#000000", "y": "#12345" } })).unwrap();
+        let theme = theme.checked();
+        assert_eq!(theme.colors.len(), 1);
+        assert_eq!(theme.surface(), (0x10, 0x20, 0x30));
+        assert!(!page_script(Provider::Spotify, &theme, "T", "C").contains("__OPTIONS__"));
     }
 
     #[test]

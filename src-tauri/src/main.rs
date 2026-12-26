@@ -7,13 +7,13 @@ use metrowave_desktop::{
     net::Net,
     prefs::Prefs,
     server::{self, App, PORT},
-    services::login::Provider,
+    services::login::{self, Provider},
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tokio::{net::TcpListener, sync::mpsc};
 
@@ -30,6 +30,7 @@ struct Words {
     quit: &'static str,
     port_busy: &'static str,
     sign_in: &'static str,
+    close: &'static str,
 }
 
 fn words() -> Words {
@@ -42,7 +43,8 @@ fn words() -> Words {
             keep: "Zamykaj okno do zasobnika",
             quit: "Zakończ",
             port_busy: "MetroWave nie może się uruchomić, bo inny program zajmuje port 41837. Zamknij go i spróbuj ponownie.",
-            sign_in: "Logowanie:",
+            sign_in: "Logowanie do",
+            close: "Zamknij",
         }
     } else {
         Words {
@@ -53,7 +55,8 @@ fn words() -> Words {
             keep: "Close window to tray",
             quit: "Quit",
             port_busy: "MetroWave cannot start because another program is using port 41837. Close it and try again.",
-            sign_in: "Sign in:",
+            sign_in: "Sign in to",
+            close: "Close",
         }
     }
 }
@@ -149,13 +152,13 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
 
 /// Opens the login page of a service whenever the interface asks for it. The password is typed on the
 /// service's own page and never seen here. The window is private: closing it forgets everything.
-async fn logins(app: AppHandle, service: Arc<App>, mut wanted: mpsc::UnboundedReceiver<Provider>) {
-    while let Some(provider) = wanted.recv().await {
+async fn logins(app: AppHandle, service: Arc<App>, mut wanted: mpsc::UnboundedReceiver<login::Request>) {
+    while let Some(login::Request { provider, theme }) = wanted.recv().await {
         if let Some(window) = app.get_webview_window(provider.id()) {
             let _ = window.set_focus();
             continue;
         }
-        match login_window(&app, provider) {
+        match login_window(&app, provider, &theme) {
             Ok(window) => {
                 tauri::async_runtime::spawn(await_session(app.clone(), service.clone(), provider, window));
             }
@@ -167,15 +170,22 @@ async fn logins(app: AppHandle, service: Arc<App>, mut wanted: mpsc::UnboundedRe
     }
 }
 
-fn login_window(app: &AppHandle, provider: Provider) -> tauri::Result<WebviewWindow> {
+fn login_window(app: &AppHandle, provider: Provider, theme: &login::Theme) -> tauri::Result<WebviewWindow> {
     let main = app.clone();
-    let title = format!("{} {}", words().sign_in, provider.name());
-    let builder = WebviewWindowBuilder::new(app, provider.id(), WebviewUrl::External(provider.login_url()))
-        .title(&title)
-        .inner_size(520.0, 760.0)
+    let w = words();
+    let (r, g, b) = theme.surface();
+    let mut builder = WebviewWindowBuilder::new(app, provider.id(), WebviewUrl::External(provider.login_url()))
+        .title(format!("{} {}", w.sign_in, provider.name()))
+        .inner_size(480.0, 760.0)
+        .min_inner_size(400.0, 560.0)
         .center()
+        .decorations(false)
+        .shadow(true)
+        .theme(Some(if theme.dark { Theme::Dark } else { Theme::Light }))
+        .background_color(tauri::window::Color(r, g, b, 255))
         .incognito(true)
-        .initialization_script(provider.script())
+        // SoundCloud's form is in a frame.
+        .initialization_script_for_all_frames(login::page_script(provider, theme, &format!("{} {}", w.sign_in, provider.name()), w.close))
         .on_navigation(move |url| {
             if provider.dead_end(url) {
                 command(&main, "login-dead-end");
@@ -184,12 +194,12 @@ fn login_window(app: &AppHandle, provider: Provider) -> tauri::Result<WebviewWin
             url.scheme() == "https" || url.scheme() == "about"
         })
         .on_new_window(|_, _| NewWindowResponse::Deny);
+    if let Some(parent) = app.get_webview_window("main") {
+        builder = builder.parent(&parent)?;
+    }
     let main = app.clone();
-    // The title always tells which site is asking for the password.
     builder
-        .on_page_load(move |window, page| {
-            let host = page.url().host_str().unwrap_or("").to_owned();
-            let _ = window.set_title(&format!("{title} - {host}"));
+        .on_page_load(move |_, page| {
             if provider == Provider::YouTube && page.url().path().contains("/rejected") {
                 command(&main, "youtube-rejected");
             }
@@ -220,6 +230,7 @@ async fn await_session(app: AppHandle, service: Arc<App>, provider: Provider, wi
         command(&app, &format!("{}-{}", provider.id(), if accepted { "connected" } else { "failed" }));
         return;
     }
+    command(&app, "login-closed");
 }
 
 fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {

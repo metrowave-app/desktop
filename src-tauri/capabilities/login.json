@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "login",
+  "description": "Lets the top bar of a login window move and close that window. Nothing else is exposed.",
+  "local": false,
+  "remote": {
+    "urls": ["https://*.spotify.com", "https://soundcloud.com", "https://*.soundcloud.com", "https://*.google.com", "https://*.youtube.com", "https://*.apple.com"]
+  },
+  "windows": ["spotify", "soundcloud", "youtube"],
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-close"]
+}

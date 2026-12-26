@@ -1,7 +1,8 @@
 /* MetroWave Desktop - volume, keyboard, window title and mouse helpers. GPL-3.0 */
 import { h, icon, t, on, settings, artistLine } from './core.js';
 import { P, current, toggle, next, previous, seek, clock, setVolume } from './player.js';
-import { scAccount, spAccount, ytAccount } from './api.js';
+import { loginCommands } from './accounts.js';
+import { spAccount, ytAccount } from './api.js';
 import { toast, overlayOpen, closeAll } from './ui.js';
 import { mountTitlebar } from './titlebar.js';
 import { mountDiscord } from './discord.js';
@@ -101,14 +102,7 @@ function title() {
 /** Called by the tray menu and after a file was saved. */
 const COMMANDS = {
   toggle, next, previous,
-  'spotify-connected': () => spAccount.refresh().then(() => toast(t('x_connected', 'Spotify'))),
-  'spotify-failed': () => toast(t('x_login_failed', 'Spotify')),
-  'soundcloud-connected': () => scAccount.finish().then(() => toast(t('x_connected', 'SoundCloud')), () => toast(t('x_login_failed', 'SoundCloud'))),
-  'soundcloud-failed': () => toast(t('x_login_failed', 'SoundCloud')),
-  'youtube-connected': () => ytAccount.refresh().then(() => toast(t('x_connected', 'YouTube Music'))),
-  'youtube-failed': () => toast(t('x_login_failed', 'YouTube Music')),
-  'youtube-rejected': () => toast(t('x_yt_rejected')),
-  'login-dead-end': () => toast(t('x_dead_end')),
+  ...loginCommands,
   saved: () => toast(t('x_saved')),
   'save-failed': () => toast(t('error_occurred')),
 };

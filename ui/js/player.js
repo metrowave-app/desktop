@@ -27,7 +27,8 @@ addEventListener('pointerup', () => {
 let hls = null;
 let objectUrl = null;
 let ticket = 0;
-let retried = false;
+/** What was already tried for the current song. */
+const tries = { count: 0, excluded: new Set(), skipAddons: false };
 let ready = null;
 
 const mediaProxy = (url) => (/(sndcdn\.com|soundcloud\.cloud)$/.test(new URL(url, location.href).host) ? API + '/api/media?u=' + encodeURIComponent(url) : url);
@@ -61,7 +62,7 @@ async function attach(stream, my) {
       hls.on(H.Events.ERROR, (_, e) => {
         if (!e.fatal || my !== ticket) return;
         hls.destroy();
-        if (viaRelay) fail(new Error('hls'));
+        if (viaRelay) (hls = null), fail(new Error('hls'));
         else {
           start(true);
           audio.play().catch(() => {});
@@ -114,17 +115,12 @@ function loadFrame() {
 export const wantsVideo = () => P.engine === 'yt' && !!current();
 
 /** Some owners do not allow their videos in other programs. The same song is then looked up elsewhere. */
-const tried = { song: null, count: 0 };
 function blockedVideo() {
-  const song = current();
-  if (!song || !P.source) return;
-  if (tried.song !== song) Object.assign(tried, { song, count: 0 });
-  unplayable.add(P.source.id);
+  if (!current() || !P.source) return;
   // Takes the error picture off the screen.
   P.engine = 'audio';
   frame?.stopVideo?.();
-  if (++tried.count > 4) return fail(new Error('blocked'));
-  load({ refresh: true, play: P.playing || P.loading, position: P.position });
+  fail(new Error('blocked'));
 }
 
 /* ---------- Source selection, in the app's order ---------- */
@@ -137,19 +133,19 @@ async function resolve(song, opts = {}) {
     return hit;
   }
   if (song.src === 'sc') {
-    const extra = await addons.stream(song);
-    if (extra && !opts.refresh) return extra;
+    const extra = opts.skipAddons ? null : await addons.stream(song);
+    if (extra) return extra;
     try {
       return await soundCloud.stream(song.id, opts);
     } catch (error) {
       // Region-locked or preview-only: play the same recording from the other catalogue.
-      const match = error.restricted || error.message === 'stream' ? await findRecording(song, 'yt').catch(() => null) : null;
+      const match = error.restricted || opts.again || /^(stream|unavailable)$/.test(error.message) ? await deadline(findRecording(song, 'yt'), 12000).catch(() => null) : null;
       if (match) return { kind: 'yt', id: match.id, label: 'YouTube Music', at: Date.now() };
       throw error;
     }
   }
   const viaSoundCloud = async () => {
-    const match = await deadline(findRecording(song, 'sc'), 7000).catch(() => null);
+    const match = await deadline(findRecording(song, 'sc'), 10000).catch(() => null);
     return match ? soundCloud.stream(match.id, opts).catch(() => null) : null;
   };
   if (song.src === 'yt') {
@@ -158,25 +154,25 @@ async function resolve(song, opts = {}) {
     if (!unplayable.has(song.id)) return { kind: 'yt', id: song.id, label: 'YouTube Music', at: Date.now() };
     const other = (settings.matchYouTubeOnSoundCloud && !song.forceVideo ? null : await viaSoundCloud()) || null;
     if (other) return other;
-    const twin = await deadline(findRecording(song, 'yt'), 9000).catch(() => null);
+    const twin = await deadline(findRecording(song, 'yt'), 12000).catch(() => null);
     if (!twin) throw new Error('blocked');
     return { kind: 'yt', id: twin.id, label: 'YouTube Music', at: Date.now() };
   }
   const hit = await viaSoundCloud();
   if (hit) return hit;
-  const match = await findRecording(song, 'yt').catch(() => null);
-  if (!match) throw new Error(t('x_no_match'));
+  const match = await deadline(findRecording(song, 'yt'), 12000).catch(() => null);
+  if (!match) throw new Error('match');
   return { kind: 'yt', id: match.id, label: 'YouTube Music', at: Date.now() };
 }
 
 /* ---------- Transport ---------- */
-async function load({ play = true, position = 0, refresh = false, excluded } = {}) {
+async function load({ play = true, position = 0, refresh = false } = {}) {
   const song = current();
   if (!song) return;
   const my = ++ticket;
   if (!refresh) {
     commitListen();
-    retried = false;
+    Object.assign(tries, { count: 0, excluded: new Set(), skipAddons: false });
     P.source = null;
     listen = { song, at: Date.now(), ms: 0, logged: false, scrobbled: false };
     themeFromArtwork(song.thumb);
@@ -190,8 +186,14 @@ async function load({ play = true, position = 0, refresh = false, excluded } = {
   ready = null;
   try {
     if (!stream) {
-      if (P.engine === 'audio' && !audio.paused) audio.pause();
-      stream = await resolve(song, { refresh, excluded });
+      if (P.engine === 'audio') {
+        // The previous song is removed at once, or its position would be taken for that of the new one.
+        audio.pause();
+        release();
+        audio.removeAttribute('src');
+        audio.load();
+      }
+      stream = await resolve(song, { refresh, excluded: tries.excluded, skipAddons: tries.skipAddons, again: tries.count > 1 });
     }
     if (my !== ticket) return;
     P.source = stream;
@@ -229,16 +231,27 @@ async function load({ play = true, position = 0, refresh = false, excluded } = {
   }
 }
 let failures = 0;
+const REASONS = { blocked: 'x_yt_blocked', match: 'x_no_match' };
+/** Every failure leads to the next way of playing the same song: another format, another service, another recording. */
 function fail(error) {
   const song = current();
   if (!song) return;
-  if (!retried && P.source && P.source.kind !== 'yt' && navigator.onLine) {
-    retried = true;
-    const excluded = new Set(error.message === 'media' && P.source.profile ? [P.source.profile] : []);
-    load({ position: P.position, refresh: true, excluded, play: P.playing });
+  const source = P.source;
+  if (navigator.onLine && tries.count < 8 && (source || tries.count < 2)) {
+    tries.count++;
+    if (source?.kind === 'yt') unplayable.add(source.id);
+    else if (source?.profile) tries.excluded.add(source.profile);
+    else if (source) tries.skipAddons = true;
+    P.source = null;
+    const my = ++ticket;
+    Object.assign(P, { loading: true });
+    change();
+    // Nothing was found at all: often a busy service, so it gets a moment.
+    setTimeout(() => my === ticket && load({ position: P.position, refresh: true, play: P.playing }), source ? 0 : 900);
     return;
   }
-  Object.assign(P, { playing: false, loading: false, error: t(!navigator.onLine ? 'x_offline_shell' : error.message === 'blocked' ? 'x_yt_blocked' : 'playback_error_no_playable_stream') });
+  console.warn('playback', song.id, error);
+  Object.assign(P, { playing: false, loading: false, error: t(navigator.onLine ? REASONS[error.message] || 'playback_error_no_playable_stream' : 'x_offline_shell') });
   change();
   emit('toast', P.error);
   if (settings.autoSkipNextOnError && ++failures < 4 && P.index < P.queue.length - 1) next();
@@ -521,6 +534,13 @@ function endSleep() {
   P.sleep = null;
   pause();
 }
+/* A source that neither plays nor reports an error counts as failed. */
+let stuck = 0;
+setInterval(() => {
+  const still = P.loading && P.playing && !!P.source && !!current();
+  stuck = still ? stuck + 1 : 0;
+  if (stuck >= 18) ((stuck = 0), fail(new Error('timeout')));
+}, 1000);
 setInterval(() => P.sleep?.until && (Date.now() >= P.sleep.until ? endSleep() : emit('time')), 1000);
 
 /* ---------- Listening history ---------- */

@@ -1,6 +1,7 @@
 /* MetroWave Desktop - home, search, library and detail screens. GPL-3.0 */
 import { h, icon, t, on, bind, emit, settings, lib, save, time, compact, artistLine, slim, isSaved, toggleSaved, isDownloaded, isLiked } from './core.js';
 import { P, current, playSongs, playSong, download, removeDownload, related } from './player.js';
+import { signIn } from './accounts.js';
 import { soundCloud, youTube, addons, collection, parseLink, loadLink, visible, scAccount, spAccount, ytAccount, deadline } from './api.js';
 import { row, card, carousel, songGrid, sectionTitle, chips, sentinel, artwork, iconBtn, button, spinner, empty, failed, dropdown, go, press, keyable, itemMenu, openItem, newPlaylist, playlistItem, prompt, dialog, toast, share, artistShape, menuRow, sheet, renamePlaylist, choose } from './ui.js';
 
@@ -105,7 +106,7 @@ function shelfView(s) {
     s.grid || (all && s.list) ? songGrid(items) : carousel(items));
 }
 const CATALOGUE = { sc: soundCloud, yt: youTube, sp: spAccount };
-const spotifySignIn = () => empty('Brand.Spotify', t('import_provider_spotify'), t('x_sp_why'), h('div.btn-row', {}, button(t('x_sign_in'), () => spAccount.login(), 'filled'), button(t('x_import_link'), importLink, 'tonal')));
+const spotifySignIn = () => empty('Brand.Spotify', t('import_provider_spotify'), t('x_sp_why'), h('div.btn-row', {}, button(t('x_sign_in'), () => signIn('spotify'), 'filled'), button(t('x_import_link'), importLink, 'tonal')));
 async function spotifyHome(box, alive) {
   if (!spAccount.connected) return box.replaceChildren(spotifySignIn());
   box.replaceChildren(h('div.center', {}, spinner()));

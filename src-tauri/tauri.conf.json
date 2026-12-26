@@ -4,7 +4,7 @@
   "mainBinaryName": "metrowave",
   "identifier": "app.metrowave.desktop",
   "build": { "frontendDist": "../ui" },
-  "app": { "windows": [], "security": { "csp": null, "capabilities": ["window"] } },
+  "app": { "windows": [], "security": { "csp": null, "capabilities": ["window", "login"] } },
   "bundle": {
     "active": true,
     "targets": ["deb", "rpm", "appimage", "nsis"],

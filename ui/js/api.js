@@ -188,7 +188,7 @@ export const soundCloud = {
         const kbps = Number(x.preset?.match(/(?:^|_)(\d{2,3})k(?:_|$)/)?.[1]) || (mime === 'audio/mpeg' ? 128 : 0);
         return { url: x.url, mime, protocol, kbps, snipped: x.snipped, profile: `${x.preset}/${protocol}` };
       })
-      .filter((x) => !x.snipped && /^(progressive|hls)$/.test(x.protocol) && /^audio\/(mpeg|mp4|aac)$/.test(x.mime) && !excluded.has(x.profile))
+      .filter((x) => !x.snipped && /^(progressive|hls)$/.test(x.protocol) && /^audio\/(mpeg|mp4|aac|mpegurl|x-mpegurl)$/.test(x.mime) && !excluded.has(x.profile) && !(progressive && /mpegurl/.test(x.mime)))
       .sort((a, b) => (a.kbps === 0) - (b.kbps === 0) || (progressive ? (a.protocol === 'hls') - (b.protocol === 'hls') : 0) || (low ? a.kbps - b.kbps : b.kbps - a.kbps) || (a.protocol === 'hls') - (b.protocol === 'hls'));
     for (const f of formats) {
       try {
@@ -201,12 +201,8 @@ export const soundCloud = {
   },
 };
 
-/** Opens the service's own login page in a separate window. */
-const openLogin = (name) => getJson(`${API}/api/login/${name}`, { method: 'POST' });
-
 /* SoundCloud account */
 export const scAccount = {
-  login: () => openLogin('soundcloud'),
   /** Takes the token from the login window, which hands it over once. */
   async finish() {
     const { token } = await getJson(`${API}/api/login/soundcloud`);
@@ -413,7 +409,6 @@ export const youTube = {
 export const ytAccount = {
   profile: null,
   get connected() { return !!ytAccount.profile; },
-  login: () => openLogin('youtube'),
   async refresh() {
     const status = await getJson(`${API}/api/yt-account/status`).catch(() => null);
     ytAccount.profile = status?.connected ? { name: status.name || 'YouTube Music', avatar: status.avatar } : null;
@@ -456,7 +451,6 @@ export const spAccount = {
     spAccount.profile = status?.connected ? { name: status.name || 'Spotify', avatar: status.avatar } : null;
     emit('spotify');
   },
-  login: () => openLogin('spotify'),
   async logout() {
     await spAccount.call('logout', null, 'POST');
     await spAccount.refresh();
@@ -649,26 +643,40 @@ const readings = (song) => {
   const out = song.artists.map((a) => [song.title, a.name]);
   return parts[1] ? [[parts[1], parts[0]], ...out] : out;
 };
+/** For uploads whose artist field names a label or channel: same length, and both names appear somewhere. */
+function looseScore(title, artist, duration, c) {
+  if (!duration || !c.duration || Math.abs(duration - c.duration) > 3) return 0;
+  const plain = (s) => ` ${normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const all = plain(`${c.title} ${c.artists.map((a) => a.name).join(' ')}`), want = plain(title), who = plain(artist);
+  const variant = VARIANT.test(normalize(title)) !== VARIANT.test(normalize(c.title));
+  return !variant && want.trim().length > 1 && all.includes(want) && all.includes(who) ? 0.3 : 0;
+}
 const matches = new Map();
 /** YouTube videos that refused to play inside other programs. */
 export const unplayable = new Set();
 export async function findRecording(song, catalogue) {
   const key = catalogue + song.id;
   if (matches.has(key) && !unplayable.has(matches.get(key)?.id)) return matches.get(key);
-  let best = null, top = 0;
-  for (const [title, artist] of readings(song)) {
-    const { items } = await (catalogue === 'sc' ? soundCloud : youTube).search(`${artist} ${title}`, 'SONG');
+  let best = null, spare = null, top = 0;
+  // Uploads by the artist or a label are often allowed where the catalogue version is not.
+  const rounds = readings(song).flatMap(([title, artist]) => (catalogue === 'sc' ? ['SONG'] : ['SONG', 'VIDEO']).map((kind) => [title, artist, kind]));
+  for (const [title, artist, kind] of rounds) {
+    const { items } = await (catalogue === 'sc' ? soundCloud : youTube).search(`${artist} ${title}`, kind);
     for (const c of items) {
       if (c.unavailable || c.type !== 'song' || unplayable.has(c.id)) continue;
       for (const [ct, ca] of readings(c)) {
         const score = matchScore(title, artist, song.duration, c, ct, ca);
         if (score > top) [best, top] = [c, score];
       }
+      const loose = best ? 0 : looseScore(title, artist, song.duration, c);
+      if (loose > top) [spare, top] = [c, loose];
     }
     if (best) break;
   }
+  best ||= spare;
   if (matches.size > 200) matches.clear();
-  matches.set(key, best);
+  // "Nothing found" may change with the next search, so it is not kept.
+  if (best) matches.set(key, best);
   return best;
 }
 

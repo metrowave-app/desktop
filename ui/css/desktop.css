@@ -45,12 +45,23 @@ kbd { min-width: 28px; padding: 3px 8px; border-radius: 8px; background: var(--s
 .cover img { width: 100%; height: 100%; object-fit: cover; }
 .cover .art { height: 100%; border-radius: 0; }
 
-/* accounts */
-.accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; padding: 4px 16px 12px; }
-.settings:has(.accounts) { max-width: 1000px; }
-.account { --brand: var(--primary); display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 20px; border-radius: 28px; background: var(--surface-container); }
-.account.spotify { --brand: #1ed760; } .account.soundcloud { --brand: #ff5500; } .account.youtube { --brand: #ff0033; }
-.account-mark { width: 52px; height: 52px; display: grid; place-items: center; clip-path: var(--cookie9); background: color-mix(in srgb, var(--brand) 22%, var(--surface-container-high)); color: color-mix(in srgb, var(--brand) 82%, var(--on-surface)); }
-.account.on .account-mark { background: var(--brand); color: #fff; } .account.spotify.on .account-mark { color: #000; }
-.account-who { display: flex; align-items: center; gap: 12px; min-width: 0; } .account-who > div:last-child { min-width: 0; }
-.account-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
+/* accounts, Material 3 Expressive */
+.settings:has(.accounts) { max-width: 1040px; }
+.accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(272px, 1fr)); gap: 12px; padding: 8px 16px 12px; }
+.account { --brand: var(--primary); min-width: 0; min-height: 316px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 28px 20px 20px; border-radius: 32px; background: var(--surface-container); color: var(--on-surface); transition: border-radius .35s var(--spring), background .3s; }
+.account:hover { border-radius: 44px; }
+.account > p { color: var(--on-surface-variant); max-width: 30ch; }
+.account.on { background: var(--secondary-container); color: var(--on-secondary-container); } .account.on > p { color: inherit; opacity: .8; }
+.account > h2 { max-width: 100%; margin-top: 12px; }
+.account > :is(.btn, .btn-group) { width: 100%; margin-top: auto; }
+.spotify { --brand: #1ed760; --on-brand: #08210f; } .soundcloud { --brand: #ff5500; --on-brand: #fff; } .youtube { --brand: #f03; --on-brand: #fff; }
+.account-mark { width: 88px; height: 88px; display: grid; place-items: center; background: var(--brand); color: var(--on-brand); clip-path: var(--cookie9); transition: rotate .8s var(--spring); }
+.account:hover > .account-mark { rotate: 40deg; } .account-mark .ic { transition: rotate .8s var(--spring); } .account:hover > .account-mark .ic { rotate: -40deg; }
+.account-face { position: relative; width: 96px; } .account-face > .art { background: var(--surface-container-highest); }
+.account-face > .account-mark { position: absolute; right: -8px; bottom: -8px; width: 36px; height: 36px; clip-path: circle(50%); box-shadow: none; }
+.btn.big { min-height: 56px; border-radius: 28px; font-size: 16px; } .btn.big:active { border-radius: 16px; }
+.btn-group { display: flex; gap: 3px; } .btn-group > :first-child { flex: 1; min-width: 0; border-radius: 28px 8px 8px 28px; } .btn-group > :last-child { flex: none; width: 60px; padding: 0; border-radius: 8px 28px 28px 8px; background: var(--surface-container-highest); color: var(--on-surface-variant); }
+.btn-group > .btn:active { border-radius: 16px; }
+.note { display: flex; gap: 16px; align-items: flex-start; margin: 4px 16px 20px; padding: 18px 20px; border-radius: 24px; background: var(--surface-container-low, var(--surface-container)); color: var(--on-surface-variant); } .note .ic { color: var(--primary); }
+.login-wait { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 12px 8px 0; }
+.login-shape { position: relative; width: 112px; height: 112px; margin-bottom: 12px; } .login-shape .loader i { background: var(--brand); width: 100%; } .login-shape > .ic { position: absolute; inset: 0; margin: auto; color: var(--on-brand); }

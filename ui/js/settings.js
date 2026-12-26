@@ -2,6 +2,7 @@
 import { h, icon, t, on, bind, emit, settings, DEFAULTS, LOCALES, lib, save, without, applyTheme, exportLibrary, importLibrary, audioStore } from './core.js';
 import { VERSION } from './config.js';
 import { discordStatus } from './discord.js';
+import { accountsPage, connectedNames } from './accounts.js';
 import { P, setSpeed } from './player.js';
 import { addons, scAccount, spAccount, ytAccount, listenBrainz } from './api.js';
 import { overlay, dialog, prompt, choose, iconBtn, button, artwork, go, toast, empty, dropdown, sheet } from './ui.js';
@@ -169,9 +170,7 @@ const PAGES = {
   } },
   addons: { title: () => t('bitchord_addons'), body: () => [addonList()] },
   accounts: { title: () => t('x_accounts'), live: 'accounts', body: () => [
-    h('p.body-m.dim.pad', {}, t('x_accounts_note')),
-    h('div.accounts', {}, ACCOUNTS().map(accountCard)),
-    h('p.body-s.dim.pad', {}, t('x_accounts_dead')),
+    ...accountsPage(),
     group(t('x_other_ways'), act(t('soundcloud_token_login'), t('x_token_help'), soundCloudToken), act(t('x_import_link'), t('x_spotify_links'), importLink)),
   ] },
   listenbrainz: { title: () => t('brand_listenbrainz'), live: 'setting:listenBrainzUsername', body: () => [
@@ -191,19 +190,6 @@ const PAGES = {
 };
 const open = (page) => () => go({ name: 'settings', page });
 
-/* ---------- Accounts ---------- */
-const connectedNames = () => ACCOUNTS().filter((a) => a.profile).map((a) => a.name).join(', ');
-const ACCOUNTS = () => [
-  { id: 'spotify', name: 'Spotify', icon: 'Brand.Spotify', why: t('x_sp_why'), profile: spAccount.profile, login: spAccount.login, logout: spAccount.logout, liked: () => go({ name: 'collection', item: spAccount.liked() }) },
-  { id: 'soundcloud', name: 'SoundCloud', icon: 'Brand.SoundCloud', why: t('x_sc_why'), profile: settings.soundCloudProfile, login: scAccount.login, logout: scAccount.disconnect, liked: () => go({ name: 'auto', id: 'sclikes' }) },
-  { id: 'youtube', name: 'YouTube Music', icon: 'Brand.YouTubeMusic', why: t('x_ytm_why'), profile: ytAccount.profile, login: ytAccount.login, logout: ytAccount.logout, liked: () => go({ name: 'collection', item: ytAccount.liked() }) },
-];
-function accountCard({ id, name, icon: brand, why, profile, login, logout, liked }) {
-  const mark = h('div.account-mark', {}, icon(brand, 28));
-  if (!profile) return h('article.account', { class: id }, mark, h('h2.title-l', {}, name), h('p.body-m.dim', {}, why), h('div.account-actions', {}, button(t('x_sign_in'), () => login().catch(() => toast(t('x_login_failed', name))), 'filled')));
-  return h('article.account.on', { class: id }, mark, h('div.account-who', {}, artwork({ thumb: profile.avatar, type: 'artist', id: 'me' }, 'avatar', 200), h('div', {}, h('h2.title-l.ell', {}, profile.name), h('p.body-m.dim', {}, `${name} • ${t('x_signed_in')}`))),
-    h('div.account-actions', {}, button(t('liked_songs'), liked, 'tonal', 'Outlined.FavoriteBorder'), button(t('action_logout'), () => dialog({ title: name, body: t('x_logout_q'), ok: t('action_logout'), danger: true, onok: () => void logout() }), 'text')));
-}
 const soundCloudToken = () => prompt({ title: t('soundcloud_token_login'), label: t('x_token_label'), hint: t('x_token_help'), type: 'password', ok: t('action_login'), async onok(v) {
   const token = v.replace(/^OAuth\s+/i, '').replace(/^"|"$/g, '');
   try {

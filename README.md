@@ -63,7 +63,7 @@ Zmień wersję w `src-tauri/Cargo.toml` i `ui/js/config.js`, a potem wypchnij ta
 | `ui/js/titlebar.js` | pasek tytułu |
 | `tools/make-covers.mjs` | rysuje okładki playlist z `ui/covers/playlists` |
 
-Logowanie otwiera prawdziwą stronę serwisu w prywatnym oknie. Metody, które tam nie działają, ukrywa skrypt w `services/login.rs`. Sesje Spotify i YouTube Music są w plikach `spotify.json` i `youtube.json` w folderze konfiguracji programu, poza interfejsem. Dane odtwarzacza webowego Spotify (wersja, skróty zapytań) są stałymi w `services/spotify_account.rs` i mogą wymagać aktualizacji razem z wersją w Kotlinie.
+Logowanie otwiera prawdziwą stronę serwisu w prywatnym oknie. Metody, które tam nie działają, ukrywa skrypt `services/login_page.js`, który nadaje też stronom kolory aplikacji i pasek z prawdziwym adresem. Sesje Spotify i YouTube Music są w plikach `spotify.json` i `youtube.json` w folderze konfiguracji programu, poza interfejsem. Dane odtwarzacza webowego Spotify (wersja, skróty zapytań) są stałymi w `services/spotify_account.rs` i mogą wymagać aktualizacji razem z wersją w Kotlinie.
 
 Nie zmieniaj portu: biblioteka i ustawienia są przypisane do tego adresu.
 
