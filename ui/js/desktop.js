@@ -1,7 +1,9 @@
 /* MetroWave Desktop - volume, keyboard, window title and mouse helpers. GPL-3.0 */
 import { h, icon, t, on, settings, artistLine } from './core.js';
 import { P, current, toggle, next, previous, seek, clock, setVolume } from './player.js';
+import { spAccount } from './api.js';
 import { toast, overlayOpen, closeAll } from './ui.js';
+import { mountTitlebar } from './titlebar.js';
 import { mountDiscord } from './discord.js';
 import { closePlayer, playerOpen } from './nowplaying.js';
 
@@ -99,6 +101,9 @@ function title() {
 /** Called by the tray menu and after a file was saved. */
 const COMMANDS = {
   toggle, next, previous,
+  'spotify-connected': () => spAccount.refresh().then(() => toast(t('x_sp_connected'))),
+  'spotify-failed': () => toast(t('x_sp_failed')),
+  'spotify-google': () => toast(t('x_sp_google')),
   saved: () => toast(t('x_saved')),
   'save-failed': () => toast(t('error_occurred')),
 };
@@ -109,6 +114,9 @@ export function mountDesktop({ openTab }) {
   document.querySelector('.player-controls').append(volumeControl());
   keys(openTab);
   scrollButtons();
+  mountTitlebar();
+  spAccount.refresh();
+  on('tab', openTab);
   mountDiscord();
   // Only happens on Linux, where the codecs are separate packages.
   if (!document.createElement('audio').canPlayType('audio/mp4; codecs="mp4a.40.2"')) toast(t('x_codecs'));

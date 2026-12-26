@@ -1,7 +1,7 @@
 //! The local server behind the window. It listens on 127.0.0.1 only and answers only the
 //! interface that it serves itself, so other programs' web pages cannot use it.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -10,13 +10,13 @@ use axum::{
     response::Response,
     Router,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 use url::form_urlencoded;
 
 use crate::{
     assets,
     net::Net,
-    services::{self, addon, discord::Discord, images, lyrics, soundcloud, spotify, youtube},
+    services::{self, addon, discord::Discord, images, lyrics, soundcloud, spotify, spotify_account, youtube},
 };
 
 /// Saved music and settings belong to this address, so the port must never change.
@@ -26,14 +26,19 @@ pub struct App {
     pub net: Net,
     pub soundcloud: soundcloud::Session,
     pub discord: Discord,
+    pub spotify: spotify_account::Account,
+    /// Asks the window code to open Spotify's login page.
+    pub spotify_login: Notify,
     /// Country used for the YouTube Music catalogue when the listener chose none.
     pub country: String,
     host: String,
 }
 
 impl App {
-    pub fn new(net: Net, port: u16) -> Self {
-        Self { net, soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
+    /// `data` is the folder for the saved Spotify session. Without it nothing is written.
+    pub fn new(net: Net, port: u16, data: Option<PathBuf>) -> Self {
+        let spotify = spotify_account::Account::load(data.map(|dir| dir.join("spotify.json")));
+        Self { net, spotify, spotify_login: Notify::new(), soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
     }
 }
 
@@ -93,6 +98,7 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
         Some(("sc-like", id)) => soundcloud::write(&app, method, headers, soundcloud::Kind::Like, id).await,
         Some(("sc-follow", id)) => soundcloud::write(&app, method, headers, soundcloud::Kind::Follow, id).await,
         Some(("sc", rest)) => soundcloud::read(&app, method, headers, rest, &params).await,
+        Some(("spotify-account", rest)) => spotify_account::call(&app, method, rest, &params).await,
         Some(("yt", endpoint)) => match to_bytes(body, 1 << 20).await {
             Ok(bytes) => youtube::call(&app, method, endpoint, &params, &bytes).await,
             Err(_) => Ok(services::error(StatusCode::PAYLOAD_TOO_LARGE, "size")),
@@ -117,11 +123,11 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
     response
 }
 
-pub fn router(app: App) -> Router {
-    Router::new().fallback(handle).with_state(Arc::new(app))
+pub fn router(app: Arc<App>) -> Router {
+    Router::new().fallback(handle).with_state(app)
 }
 
-pub async fn run(listener: TcpListener, app: App) -> std::io::Result<()> {
+pub async fn run(listener: TcpListener, app: Arc<App>) -> std::io::Result<()> {
     axum::serve(listener, router(app)).await
 }
 

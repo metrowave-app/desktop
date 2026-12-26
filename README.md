@@ -18,6 +18,9 @@ Instalator nie jest podpisany certyfikatem, więc Windows może pokazać ostrze�
 ## Funkcje na komputerze
 
 - Zasobnik systemowy ze sterowaniem i opcją odtwarzania po zamknięciu okna
+- Jeden pasek na górze: ustawienia i przyciski okna w tej samej linii, przeciąganie i podwójne kliknięcie jak w zwykłym oknie
+- Logowanie do Spotify: playlisty, polubione, najczęściej słuchane i wyszukiwanie. Muzyka gra z SoundCloud lub YouTube Music
+- Gotowe okładki playlist
 - Klawisze multimedialne, skróty klawiszowe i regulacja głośności
 - Discord Rich Presence: Ustawienia, Integracje, Discord
 - Biblioteka z PWA: zapisz kopię w PWA i przywróć ją w Ustawienia, Pamięć
@@ -56,7 +59,11 @@ Zmień wersję w `src-tauri/Cargo.toml` i `ui/js/config.js`, a potem wypchnij ta
 | `ui/` | interfejs wbudowany w program |
 | `src-tauri/src/main.rs` | okno, zasobnik, zapisywanie plików |
 | `src-tauri/src/server.rs` | lokalny serwer na `127.0.0.1:41837`, dostępny tylko dla okna programu |
-| `src-tauri/src/services/` | SoundCloud, YouTube Music, Spotify, teksty, dodatki, Discord |
+| `src-tauri/src/services/` | SoundCloud, YouTube Music, konto Spotify, teksty, dodatki, Discord |
+| `ui/js/titlebar.js` | pasek tytułu |
+| `tools/make-covers.mjs` | rysuje okładki playlist z `ui/covers/playlists` |
+
+Sesja Spotify jest w pliku `spotify.json` w folderze konfiguracji programu, poza interfejsem. Dane odtwarzacza webowego Spotify (wersja, skróty zapytań) są stałymi w `services/spotify_account.rs` i mogą wymagać aktualizacji razem z wersją w Kotlinie.
 
 Nie zmieniaj portu: biblioteka i ustawienia są przypisane do tego adresu.
 

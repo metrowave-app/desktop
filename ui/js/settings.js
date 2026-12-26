@@ -3,7 +3,7 @@ import { h, icon, t, on, bind, emit, settings, DEFAULTS, LOCALES, lib, save, wit
 import { VERSION } from './config.js';
 import { discordStatus } from './discord.js';
 import { P, setSpeed } from './player.js';
-import { addons, scAccount, listenBrainz } from './api.js';
+import { addons, scAccount, spAccount, listenBrainz } from './api.js';
 import { overlay, dialog, prompt, choose, iconBtn, button, artwork, go, toast, empty, dropdown, sheet } from './ui.js';
 import { topBar, importLink } from './screens.js';
 
@@ -99,6 +99,7 @@ const PAGES = {
     group(t('history'), toggle('pauseListenHistory', t('pause_listen_history')), slide('historyDuration', t('history_duration'), 5, 120, 5, sec, t('history_duration_desc')), toggle('pauseSearchHistory', t('pause_search_history')), toggle('hideRecentSearches', t('hide_recent_searches')), act(t('clear_search_history'), t('settings_clear_search_history_description'), () => dialog({ title: t('clear_search_history'), body: t('settings_clear_search_history_confirm_message'), ok: t('clear'), danger: true, onok: () => (settings.searchHistory = []) }))),
     group(t('privacy_blocklists'), nav(null, t('blocked_artists'), t('blocked_artists_desc'), open('blocked')), nav(null, t('hidden_home_items'), t('hidden_home_items_desc'), open('hidden'))),
     group(null, link('Outlined.Security', t('x_privacy'), 'privacy.html'), link('Outlined.Description', t('x_terms'), 'terms.html'), act(t('x_delete_all'), null, () => dialog({ title: t('x_delete_all'), body: t('x_delete_all_q'), ok: t('delete'), danger: true, async onok() {
+      await spAccount.logout().catch(() => {});
       localStorage.removeItem('metrowave.settings');
       indexedDB.deleteDatabase('metrowave');
       for (const k of await caches.keys()) if (k.startsWith('metrowave-')) await caches.delete(k);
@@ -139,7 +140,7 @@ const PAGES = {
     group(null, link('Outlined.Description', 'MIT / GPL-3.0', 'NOTICE.md'), link('Outlined.Security', t('x_privacy'), 'privacy.html'), link('Outlined.Description', t('x_terms'), 'terms.html')),
   ] },
   integrations: { title: () => t('integrations'), body: () => [
-    group(t('general'), nav('Outlined.Extension', t('bitchord_addons'), t('bitchord_addons_summary'), open('addons')), nav('Brand.SoundCloud', 'SoundCloud', settings.soundCloudProfile?.name || t('soundcloud_token_login'), open('soundcloud')), nav('Brand.Spotify', t('import_provider_spotify'), t('x_import_link'), open('spotify')), nav('Desktop.Chat', 'Discord', t('x_dc_note'), open('discord')), nav('Outlined.MusicNote', t('brand_listenbrainz'), settings.listenBrainzUsername || t('settings_listenbrainz_overview'), open('listenbrainz'))),
+    group(t('general'), nav('Outlined.Extension', t('bitchord_addons'), t('bitchord_addons_summary'), open('addons')), nav('Brand.SoundCloud', 'SoundCloud', settings.soundCloudProfile?.name || t('soundcloud_token_login'), open('soundcloud')), nav('Brand.Spotify', t('import_provider_spotify'), spAccount.profile?.name || t('x_sp_sign_in'), open('spotify')), nav('Desktop.Chat', 'Discord', t('x_dc_note'), open('discord')), nav('Outlined.MusicNote', t('brand_listenbrainz'), settings.listenBrainzUsername || t('settings_listenbrainz_overview'), open('listenbrainz'))),
   ] },
   discord: { title: () => 'Discord', body: () => {
     const status = act(t('x_dc_status'), '…', () => check());
@@ -167,7 +168,15 @@ const PAGES = {
     ];
   } },
   addons: { title: () => t('bitchord_addons'), body: () => [addonList()] },
-  spotify: { title: () => t('import_provider_spotify'), body: () => [group(null, act(t('x_import_link'), t('x_spotify_links'), importLink))] },
+  spotify: { title: () => t('import_provider_spotify'), live: 'spotify', body: () => [
+    group(t('account'), ...(spAccount.connected ? [
+      h('div.set-row.hero', {}, artwork({ thumb: spAccount.profile.avatar, type: 'artist', id: 'me' }, 'avatar', 200), textBlock(spAccount.profile.name, t('x_signed_in'))),
+      nav('Outlined.FavoriteBorder', t('liked_songs'), null, () => go({ name: 'collection', item: spAccount.liked() })),
+      act(t('action_logout'), null, () => dialog({ title: t('action_logout'), body: t('x_sp_logout_q'), ok: t('action_logout'), danger: true, onok: () => spAccount.logout() })),
+    ] : [act(t('x_sp_sign_in'), t('x_sp_why'), () => spAccount.login())])),
+    group(null, act(t('x_import_link'), t('x_spotify_links'), importLink)),
+    h('p.body-s.dim.pad', {}, t('x_sp_note')),
+  ] },
   soundcloud: { title: () => 'SoundCloud', live: 'setting:soundCloudProfile', body: () => settings.soundCloudProfile ? [
     group(t('account'), h('div.set-row.hero', {}, artwork({ thumb: settings.soundCloudProfile.avatar, type: 'artist', id: 'me' }, 'avatar', 200), textBlock(settings.soundCloudProfile.name, t('x_signed_in'))), nav('Outlined.FavoriteBorder', t('liked_songs'), null, () => go({ name: 'auto', id: 'sclikes' })), act(t('action_logout'), null, () => dialog({ title: t('action_logout'), body: t('account_logout_confirm'), ok: t('action_logout'), danger: true, onok: scAccount.disconnect }), 'danger')),
   ] : [group(t('account'), act(t('soundcloud_token_login'), t('x_token_help'), () => prompt({ title: t('soundcloud_token_login'), label: t('x_token_label'), hint: t('x_token_help'), type: 'password', ok: t('action_login'), async onok(v) {

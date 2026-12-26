@@ -1,7 +1,7 @@
 /* MetroWave Desktop - home, search, library and detail screens. GPL-3.0 */
 import { h, icon, t, on, bind, emit, settings, lib, save, time, compact, artistLine, slim, isSaved, toggleSaved, isDownloaded, isLiked } from './core.js';
 import { P, current, playSongs, playSong, download, removeDownload, related } from './player.js';
-import { soundCloud, youTube, addons, collection, parseLink, loadLink, visible, scAccount, deadline } from './api.js';
+import { soundCloud, youTube, addons, collection, parseLink, loadLink, visible, scAccount, spAccount, deadline } from './api.js';
 import { row, card, carousel, songGrid, sectionTitle, chips, sentinel, artwork, iconBtn, button, spinner, empty, failed, dropdown, go, press, keyable, itemMenu, openItem, newPlaylist, playlistItem, prompt, dialog, toast, share, artistShape, menuRow, sheet, renamePlaylist, choose } from './ui.js';
 
 /* ---------- Top bars ---------- */
@@ -104,6 +104,19 @@ function shelfView(s) {
   return h('section.shelf', {}, sectionTitle(s.title, { label: s.label, onclick: s.browse ? () => go({ name: 'browse', id: s.browse.browseId, params: s.browse.params, title: s.title }) : s.open, action: all && (() => playSongs(songs, 0, { title: s.title, shuffle: s.shuffle })), actionIcon: s.shuffle ? 'Rounded.Shuffle' : 'Rounded.PlayArrow', actionLabel: t(s.shuffle ? 'shuffle' : 'artist_play_all') }),
     s.grid || (all && s.list) ? songGrid(items) : carousel(items));
 }
+const CATALOGUE = { sc: soundCloud, yt: youTube, sp: spAccount };
+const spotifySignIn = () => empty('Brand.Spotify', t('import_provider_spotify'), t('x_sp_why'), h('div.btn-row', {}, button(t('x_sp_sign_in'), () => spAccount.login(), 'filled'), button(t('x_import_link'), importLink, 'tonal')));
+async function spotifyHome(box, alive) {
+  if (!spAccount.connected) return box.replaceChildren(spotifySignIn());
+  box.replaceChildren(h('div.center', {}, spinner()));
+  const [top, lists] = await Promise.all([spAccount.top().catch(() => []), spAccount.playlists().catch(() => null)]);
+  if (!alive()) return;
+  if (!top.length && !lists) return box.replaceChildren(spAccount.connected ? failed(() => spotifyHome(box, alive)) : spotifySignIn());
+  box.replaceChildren(...[
+    top.length && shelfView({ title: t('x_sp_top'), items: top, list: true }),
+    lists?.length && shelfView({ title: t('playlists'), items: lists, open: () => ((settings.libraryFilter = 'PLAYLISTS'), emit('tab', 'library')) }),
+  ].filter(Boolean));
+}
 export function home() {
   const body = h('div.home');
   const fab = h('button.fab', { type: 'button', 'aria-label': t('shuffle'), hidden: true }, icon('Rounded.Shuffle', 24));
@@ -145,7 +158,7 @@ export function home() {
     sections = [];
     body.replaceChildren(local, remote);
     paintLocal();
-    if (source === 'SPOTIFY') return remote.replaceChildren(empty('Brand.Spotify', t('import_provider_spotify'), t('x_spotify_links'), button(t('x_import_link'), importLink, 'tonal')));
+    if (source === 'SPOTIFY') return spotifyHome(remote, () => my === run);
     remote.replaceChildren(h('div.center', {}, spinner()));
     const useYt = source !== 'SOUNDCLOUD', useSc = source !== 'YOUTUBE_MUSIC' && !chip;
     const [scPage, ytPage] = await Promise.all([useSc ? soundCloud.home().catch((e) => e) : null, useYt ? youTube.home(null, chip).catch((e) => e) : null]);
@@ -182,6 +195,7 @@ export function home() {
   el.addEventListener('scroll', () => (fab.classList.toggle('away', el.scrollTop > lastY && el.scrollTop > 80), (lastY = el.scrollTop)), { passive: true });
   pullToRefresh(el, load);
   on('setting:mobileMusicSearchSource', (s) => s !== loadedFor && ((chip = null), load()));
+  on('spotify', () => settings.mobileMusicSearchSource === 'SPOTIFY' && load());
   on('library', (k) => ['pinned', 'hidden', 'blocked', 'playlists', 'history'].includes(k) && paintLocal());
   addEventListener('online', () => !sections.length && load());
   load();
@@ -265,7 +279,7 @@ export function search({ q } = {}) {
     if (!settings.pauseSearchHistory && !/^https?:/.test(value)) settings.searchHistory = [value, ...settings.searchHistory.filter((x) => x !== value)].slice(0, 10);
     results();
   }
-  const catalogues = () => ({ AUTO: ['sc', 'yt'], SOUNDCLOUD: ['sc'], YOUTUBE_MUSIC: ['yt'], SPOTIFY: [] })[settings.mobileMusicSearchSource];
+  const catalogues = () => ({ AUTO: ['sc', 'yt'], SOUNDCLOUD: ['sc'], YOUTUBE_MUSIC: ['yt'], SPOTIFY: ['sp'] })[settings.mobileMusicSearchSource];
   async function results() {
     const my = ++run, value = submitted;
     body.replaceChildren(h('div.center', {}, spinner()));
@@ -284,11 +298,11 @@ export function search({ q } = {}) {
       if (filter === 'ADDONS') page = await addons.search(value);
       else {
         const order = catalogues();
-        if (!order.length) return body.replaceChildren(empty('Brand.Spotify', t('import_provider_spotify'), t('x_spotify_links')));
+        if (order[0] === 'sp' && !spAccount.connected) return body.replaceChildren(spotifySignIn());
         let error;
         for (const src of filter === 'VIDEO' ? ['yt'] : order) {
           try {
-            const hit = await deadline((src === 'sc' ? soundCloud : youTube).search(value, filter), order.length > 1 ? 7000 : 15000);
+            const hit = await deadline(CATALOGUE[src].search(value, filter), order.length > 1 ? 7000 : 15000);
             page ||= { ...hit, src };
             if (hit.items.length) {
               page = { ...hit, src };
@@ -305,11 +319,11 @@ export function search({ q } = {}) {
       const list = h('div.list');
       const add = (items) => list.append(...visible(items).map((i) => row(i)));
       add(page.items);
-      const tabs = FILTERS.filter(([id]) => (id !== 'ADDONS' || settings.bitChordAddons.some((a) => a.enabled)) && (id !== 'VIDEO' || settings.mobileMusicSearchSource !== 'SOUNDCLOUD'));
+      const tabs = FILTERS.filter(([id]) => (settings.mobileMusicSearchSource !== 'SPOTIFY' || id === 'SONG' || id === 'ADDONS') && (id !== 'ADDONS' || settings.bitChordAddons.some((a) => a.enabled)) && (id !== 'VIDEO' || settings.mobileMusicSearchSource !== 'SOUNDCLOUD'));
       let next = page.next;
-      body.replaceChildren(chips(tabs.map(([id, key]) => [id, t(key)]), filter, (v) => ((filter = v), results())), page.src && h('p.label-m.dim.from', {}, icon(page.src === 'sc' ? 'Brand.SoundCloud' : 'Brand.YouTubeMusic', 16), page.src === 'sc' ? 'SoundCloud' : 'YouTube Music') || '', page.items.length ? list : empty('Outlined.Search', t('search_no_results')));
+      body.replaceChildren(chips(tabs.map(([id, key]) => [id, t(key)]), filter, (v) => ((filter = v), results())), page.src && h('p.label-m.dim.from', {}, icon({ sc: 'Brand.SoundCloud', sp: 'Brand.Spotify' }[page.src] || 'Brand.YouTubeMusic', 16), { sc: 'SoundCloud', sp: 'Spotify' }[page.src] || 'YouTube Music') || '', page.items.length ? list : empty('Outlined.Search', t('search_no_results')));
       if (next) body.append(sentinel(async () => {
-        const more = await (from === 'sc' ? soundCloud : youTube).search(value, filter, next);
+        const more = await CATALOGUE[from].search(value, filter, next);
         if (!alive()) return false;
         add(more.items);
         next = more.next;
@@ -322,6 +336,7 @@ export function search({ q } = {}) {
   barEl.addEventListener('submit', (e) => (e.preventDefault(), submit(input.value)));
   input.addEventListener('input', typed);
   on('setting:mobileMusicSearchSource', () => (submitted ? results() : typed()));
+  on('spotify', () => submitted && settings.mobileMusicSearchSource === 'SPOTIFY' && results());
   on('track', () => !input.value && start());
   el.search = submit;
   q ? submit(q) : start();
@@ -393,10 +408,13 @@ export function library() {
   const autoCard = (i, tap) => (i.auto ? keyable(press(h('div.card', {}, h('div.card-art', {}, artwork(i)), h('div.card-title.title-s', {}, i.title), h('div.card-sub', {}, i.rowNote)), tap)) : card(i, { tap }));
   const account = () => {
     remote = [];
-    if (settings.soundCloudSession) scAccount.playlists().then((p) => ((remote = p), paint())).catch(() => {});
+    const add = (p) => ((remote = [...remote, ...p]), paint());
+    if (settings.soundCloudSession) scAccount.playlists().then(add).catch(() => {});
+    if (spAccount.connected) spAccount.playlists().then(add).catch(() => {});
   };
   on('setting', (k) => /^library|^show.*Playlist$/.test(k) && (paintHead(), paint()));
   on('setting:soundCloudSession', () => (account(), paint()));
+  on('spotify', () => (account(), paint()));
   on('library', (k) => ['liked', 'playlists', 'saved', 'downloads'].includes(k) && paint());
   paintHead();
   paint();

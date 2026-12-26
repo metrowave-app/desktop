@@ -6,6 +6,7 @@ pub mod images;
 pub mod lyrics;
 pub mod soundcloud;
 pub mod spotify;
+pub mod spotify_account;
 pub mod youtube;
 
 use axum::{

@@ -1,5 +1,6 @@
 /* MetroWave Desktop - shared components. GPL-3.0 */
 import { h, icon, t, on, bind, emit, settings, lib, save, thumb, artistLine, time, isLiked, isDownloaded, isSaved, toggleSaved, without, slim, compact } from './core.js';
+import { coverPicker, coverUrl, randomCover } from './covers.js';
 import { P, current, playSong, playSongs, enqueue, startRadio, toggleLike, download, removeDownload, downloading, setSpeed, setSleep } from './player.js';
 import { shareUrl, soundCloud, collection } from './api.js';
 
@@ -30,7 +31,10 @@ const COVERS = { liked: 'liked', downloaded: 'downloaded', top: 'top100' };
 export function artwork(item, cls = '', size = 226) {
   const box = h('div.art', { class: cls });
   const fallback = () => box.replaceChildren(icon({ artist: 'Outlined.AccountCircle', album: 'Outlined.Album', playlist: 'Outlined.LibraryMusic' }[item.type] || 'Outlined.MusicNote', 28));
-  if (COVERS[item.auto]) box.append(h('img', { src: `covers/library_cover_${COVERS[item.auto]}.webp`, alt: '' }));
+  const ready = item.src === 'local' && coverUrl(item.cover);
+  if (ready) box.append(h('img', { src: ready, alt: '', draggable: 'false' }));
+  else if (item.id === 'sp-liked-tracks') box.append(h('img', { src: 'covers/library_cover_liked.webp', alt: '' }));
+  else if (COVERS[item.auto]) box.append(h('img', { src: `covers/library_cover_${COVERS[item.auto]}.webp`, alt: '' }));
   else if (item.covers?.length >= 4) box.append(h('div.mosaic', {}, item.covers.slice(0, 4).map((u) => h('img', { src: thumb(u, 120), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }))));
   else if (item.thumb || item.covers?.[0]) {
     const img = h('img', { src: thumb(item.thumb || item.covers[0], size), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', draggable: 'false' });
@@ -129,11 +133,11 @@ export function dialog({ title, body, ok = t('ok'), cancel = t('cancel'), danger
   ], { label: title });
   return d;
 }
-export function prompt({ title, label, value = '', hint, ok = t('save'), type = 'text', onok }) {
+export function prompt({ title, label, value = '', hint, ok = t('save'), type = 'text', extra, onok }) {
   const input = h('input.field', { type, placeholder: label, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off' });
   input.value = value;
   const error = h('p.error.body-s', { role: 'alert' });
-  const d = dialog({ title, ok, body: [hint && h('p.body-m.dim', {}, hint), input, error], async onok() {
+  const d = dialog({ title, ok, body: [hint && h('p.body-m.dim', {}, hint), input, error, extra], async onok() {
     error.textContent = '';
     d.panel.classList.add('busy');
     try {
@@ -145,7 +149,10 @@ export function prompt({ title, label, value = '', hint, ok = t('save'), type = 
       d.panel.classList.remove('busy');
     }
   } });
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && d.panel.querySelector('.dialog-actions .btn:last-child').click());
+  input.addEventListener('keydown', (e) => {
+    // Without this the same key press would also reach the button that gets the focus back.
+    if (e.key === 'Enter') (e.preventDefault(), d.panel.querySelector('.dialog-actions .btn:last-child').click());
+  });
   setTimeout(() => input.focus(), 60);
 }
 export function choose(title, choices, value, pick) {
@@ -249,14 +256,26 @@ export function sentinel(load) {
 }
 
 /* ---------- Playlists ---------- */
-export const newPlaylist = (songs = [], then) =>
-  prompt({ title: t('new_playlist'), label: t('playlist_name'), ok: t('create_playlist'), onok(name) {
+/** The picture a playlist gets from its own songs. */
+const ownArt = (songs, thumb) => artwork({ ...playlistItem({ songs, thumb }), cover: null }, '', 120);
+export const newPlaylist = (songs = [], then) => {
+  const covers = coverPicker(randomCover(), ownArt(songs));
+  prompt({ title: t('new_playlist'), label: t('playlist_name'), ok: t('create_playlist'), extra: covers.el, onok(name) {
     if (!name) throw new Error(t('error_playlist_name_empty'));
-    const list = { id: 'local-' + Date.now().toString(36), type: 'playlist', src: 'local', title: name, songs: songs.map(slim), addedAt: Date.now() };
+    const list = { id: 'local-' + Date.now().toString(36), type: 'playlist', src: 'local', title: name, cover: covers.value, songs: songs.map(slim), addedAt: Date.now() };
     lib.playlists = [list, ...lib.playlists];
     save('playlists');
     then?.(list);
   } });
+};
+export const changeCover = (id) => {
+  const list = lib.playlists.find((p) => p.id === id);
+  const covers = coverPicker(list.cover, ownArt(list.songs, list.thumb));
+  dialog({ title: t('x_cover_change'), body: covers.el, ok: t('save'), onok() {
+    list.cover = covers.value;
+    save('playlists');
+  } });
+};
 export function addToPlaylist(songs) {
   const o = sheet([h('h2.sheet-title.title-l', {}, t('add_to_playlist')), button(t('new_playlist'), () => (o.close(), newPlaylist(songs, () => toast(t('added_songs_to_playlist', songs.length)))), 'tonal wide', 'Default.Add'),
     h('div.group.plain', {}, lib.playlists.map((p) => row(playlistItem(p), { tap() {
@@ -267,7 +286,7 @@ export function addToPlaylist(songs) {
       toast(fresh.length ? t('added_songs_to_playlist', fresh.length) : t('song_already_in_playlist'));
     }, menu: () => {} })))], { label: t('add_to_playlist') });
 }
-export const playlistItem = (p) => ({ id: p.id, type: 'playlist', src: 'local', title: p.title, thumb: p.thumb, covers: [...new Set(p.songs.map((s) => s.thumb).filter(Boolean))], count: p.songs.length, addedAt: p.addedAt, artists: [] });
+export const playlistItem = (p) => ({ id: p.id, type: 'playlist', src: 'local', title: p.title, cover: p.cover, thumb: p.thumb, covers: [...new Set(p.songs.map((s) => s.thumb).filter(Boolean))], count: p.songs.length, addedAt: p.addedAt, artists: [] });
 
 /* ---------- Menus ---------- */
 export async function share(item) {
@@ -335,6 +354,7 @@ export function itemMenu(item, context = {}) {
     item.artists?.[0]?.id && song && menuRow('Outlined.Block', t('block_artist'), close(() => ((lib.blocked = [{ ...item.artists[0], title: item.artists[0].name, type: 'artist', src: item.src }, ...lib.blocked]), save('blocked'))), item.artists[0].name),
     song && menuRow('Outlined.Info', t('song_details'), close(() => details(item))),
     item.src === 'local' && menuRow('Outlined.Edit', t('rename'), close(() => renamePlaylist(item.id))),
+    item.src === 'local' && menuRow('Outlined.Palette', t('x_cover_change'), close(() => changeCover(item.id))),
     item.src === 'local' && menuRow('Outlined.Delete', t('delete_playlist'), close(() => deletePlaylist(item.id))),
   ];
   const o = sheet([h('div.menu-head', {}, artwork(item, 'row-art', 120), h('div.row-text', {}, h('div.title-m.ell', {}, item.title), h('div.body-s.dim.ell', {}, subtitle(item)))), quicks.length > 0 && h('div.quicks', {}, quicks), h('div.group', {}, rows)], { label: item.title });

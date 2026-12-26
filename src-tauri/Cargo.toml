@@ -22,15 +22,17 @@ tauri-build = { version = "2", features = [] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 discord-rich-presence = "1.2.0"
 futures-util = "0.3"
+hmac = "0.12"
 mime_guess = "2"
 open = "5"
 percent-encoding = "2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "gzip", "brotli", "stream", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "gzip", "brotli", "json", "stream", "charset"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
 sys-locale = "0.3"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
@@ -38,6 +40,7 @@ tauri-plugin-window-state = "2"
 time = "0.3"
 tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
 url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 codegen-units = 1

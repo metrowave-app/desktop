@@ -1,6 +1,6 @@
 /* MetroWave Desktop - music sources: SoundCloud, YouTube Music, Spotify links, add-ons, lyrics. GPL-3.0 */
 import { API } from './config.js';
-import { settings, lib, locale, t, artistLine } from './core.js';
+import { settings, lib, locale, t, artistLine, emit } from './core.js';
 
 class HttpError extends Error {
   constructor(status) {
@@ -389,6 +389,58 @@ export const youTube = {
   },
 };
 
+/* ================= Spotify account =================
+   The session stays in the program, this page only sees the profile and the lists. */
+const spItem = (x) => ({
+  id: 'sp-' + x.id, type: 'song', src: 'sp', title: x.title, thumb: x.image || null, duration: Math.round((x.duration || 0) / 1000), explicit: x.explicit === true,
+  artists: (x.artists || []).map((name) => ({ id: null, name })), album: x.album ? { name: x.album } : null,
+});
+export const spAccount = {
+  profile: null,
+  get connected() { return !!spAccount.profile; },
+  async call(route, params, method = 'GET') {
+    try {
+      return await getJson(`${API}/api/spotify-account/${route}${params ? '?' + new URLSearchParams(params) : ''}`, { method });
+    } catch (error) {
+      // Spotify ended the session.
+      if (error.status === 401 && spAccount.profile) ((spAccount.profile = null), emit('spotify'), emit('toast', t('x_sp_expired')));
+      throw error;
+    }
+  },
+  async refresh() {
+    const status = await spAccount.call('status').catch(() => null);
+    spAccount.profile = status?.connected ? { name: status.name || 'Spotify', avatar: status.avatar } : null;
+    emit('spotify');
+  },
+  login: () => spAccount.call('login', null, 'POST'),
+  async logout() {
+    await spAccount.call('logout', null, 'POST');
+    await spAccount.refresh();
+  },
+  liked: (count) => ({ id: 'sp-liked-tracks', type: 'playlist', src: 'sp', title: `Spotify: ${t('liked_songs')}`, artists: [], count, cover: 'liked' }),
+  async playlists() {
+    const data = await spAccount.call('playlists');
+    return [...(data.liked ? [spAccount.liked(data.liked)] : []), ...data.playlists.map((p) => ({ id: 'sp-playlist-' + p.id, type: 'playlist', src: 'sp', title: p.title || 'Spotify', thumb: p.image || null, artists: p.owner ? [{ id: null, name: p.owner }] : [] }))];
+  },
+  async tracks(id, offset = 0) {
+    const page = await spAccount.call('tracks', { id, offset });
+    return { items: uniq(page.tracks.map(spItem)), next: page.next, total: page.total };
+  },
+  top: async () => (await spAccount.call('top')).tracks.map(spItem),
+  async search(q, filter, offset = 0) {
+    const page = await spAccount.call('search', { q, offset: offset || 0 });
+    return { items: uniq(page.tracks.map(spItem)), next: page.next };
+  },
+};
+async function spCollection(id) {
+  const [, kind, ...rest] = id.split('-');
+  const key = kind === 'liked' ? 'liked' : rest.join('-');
+  if (kind === 'album' || kind === 'track' || !spAccount.connected) return spotifyLink({ type: kind, id: key });
+  const more = (offset) => spAccount.tracks(key, offset);
+  const page = await more(0);
+  return { ...(kind === 'liked' ? spAccount.liked(page.total) : { id, type: 'playlist', src: 'sp' }), ...page, more };
+}
+
 /* ================= Spotify links ================= */
 export async function spotifyLink({ type, id }) {
   const data = await getJson(`${API}/api/spotify?type=${type}&id=${id}`);
@@ -437,8 +489,8 @@ export async function loadLink(link) {
   if (link.src === 'sc') return soundCloud.track(link.id);
   return (await youTube.watch(link.id)).items.find((i) => i.id === link.id) || null;
 }
-export const collection = (i) => (i.src === 'sc' ? soundCloud.collection(i.id) : i.src === 'sp' ? spotifyLink({ type: i.id.split('-')[1], id: i.id.split('-').slice(2).join('-') }) : youTube.collection(i.id, i.type));
-export const shareUrl = (i) =>
+export const collection = (i) => (i.src === 'sc' ? soundCloud.collection(i.id) : i.src === 'sp' ? spCollection(i.id) : youTube.collection(i.id, i.type));
+export const shareUrl = (i) => i.id === 'sp-liked-tracks' ? null :
   i.src === 'sc' ? scUrl(i.id) : i.src === 'sp' ? (i.type === 'song' ? `https://open.spotify.com/track/${i.id.slice(3)}` : `https://open.spotify.com/${i.id.split('-')[1]}/${i.id.split('-')[2]}`)
     : i.src !== 'yt' ? null : i.type === 'song' ? `https://music.youtube.com/watch?v=${i.id}` : i.type === 'artist' ? `https://music.youtube.com/channel/${i.id}` : i.type === 'album' ? `https://music.youtube.com/browse/${i.id}` : `https://music.youtube.com/playlist?list=${i.id}`;
 
@@ -554,14 +606,16 @@ const readings = (song) => {
   return parts[1] ? [[parts[1], parts[0]], ...out] : out;
 };
 const matches = new Map();
+/** YouTube videos that refused to play inside other programs. */
+export const unplayable = new Set();
 export async function findRecording(song, catalogue) {
   const key = catalogue + song.id;
-  if (matches.has(key)) return matches.get(key);
+  if (matches.has(key) && !unplayable.has(matches.get(key)?.id)) return matches.get(key);
   let best = null, top = 0;
   for (const [title, artist] of readings(song)) {
     const { items } = await (catalogue === 'sc' ? soundCloud : youTube).search(`${artist} ${title}`, 'SONG');
     for (const c of items) {
-      if (c.unavailable || c.type !== 'song') continue;
+      if (c.unavailable || c.type !== 'song' || unplayable.has(c.id)) continue;
       for (const [ct, ca] of readings(c)) {
         const score = matchScore(title, artist, song.duration, c, ct, ca);
         if (score > top) [best, top] = [c, score];

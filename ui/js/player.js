@@ -1,7 +1,7 @@
 /* MetroWave Desktop - playback, queue, downloads, listening history. GPL-3.0 */
 import { settings, lib, save, emit, on, audioStore, artistLine, thumb, t, isIos, slim, isLiked, isDownloaded, without, themeFromArtwork } from './core.js';
 import { API } from './config.js';
-import { soundCloud, youTube, addons, findRecording, scAccount, listenBrainz, visible, deadline } from './api.js';
+import { soundCloud, youTube, addons, findRecording, unplayable, scAccount, listenBrainz, visible, deadline } from './api.js';
 
 export const P = {
   queue: [], index: -1, title: null, playing: false, loading: false, error: null, position: 0, duration: 0, buffered: 0,
@@ -101,7 +101,7 @@ function loadFrame() {
             if (data === 1) started();
             change();
           },
-          onError: () => P.engine === 'yt' && fail(new Error('youtube')),
+          onError: () => P.engine === 'yt' && blockedVideo(),
         },
       });
     };
@@ -112,6 +112,20 @@ function loadFrame() {
   }));
 }
 export const wantsVideo = () => P.engine === 'yt' && !!current();
+
+/** Some owners do not allow their videos in other programs. The same song is then looked up elsewhere. */
+const tried = { song: null, count: 0 };
+function blockedVideo() {
+  const song = current();
+  if (!song || !P.source) return;
+  if (tried.song !== song) Object.assign(tried, { song, count: 0 });
+  unplayable.add(P.source.id);
+  // Takes the error picture off the screen.
+  P.engine = 'audio';
+  frame?.stopVideo?.();
+  if (++tried.count > 4) return fail(new Error('blocked'));
+  load({ refresh: true, play: P.playing || P.loading, position: P.position });
+}
 
 /* ---------- Source selection, in the app's order ---------- */
 async function resolve(song, opts = {}) {
@@ -140,7 +154,13 @@ async function resolve(song, opts = {}) {
   };
   if (song.src === 'yt') {
     const hit = settings.matchYouTubeOnSoundCloud && !song.forceVideo ? await viaSoundCloud() : null;
-    return hit || { kind: 'yt', id: song.id, label: 'YouTube Music', at: Date.now() };
+    if (hit) return hit;
+    if (!unplayable.has(song.id)) return { kind: 'yt', id: song.id, label: 'YouTube Music', at: Date.now() };
+    const other = (settings.matchYouTubeOnSoundCloud && !song.forceVideo ? null : await viaSoundCloud()) || null;
+    if (other) return other;
+    const twin = await deadline(findRecording(song, 'yt'), 9000).catch(() => null);
+    if (!twin) throw new Error('blocked');
+    return { kind: 'yt', id: twin.id, label: 'YouTube Music', at: Date.now() };
   }
   const hit = await viaSoundCloud();
   if (hit) return hit;
@@ -218,7 +238,7 @@ function fail(error) {
     load({ position: P.position, refresh: true, excluded, play: P.playing });
     return;
   }
-  Object.assign(P, { playing: false, loading: false, error: t(navigator.onLine ? 'playback_error_no_playable_stream' : 'x_offline_shell') });
+  Object.assign(P, { playing: false, loading: false, error: t(!navigator.onLine ? 'x_offline_shell' : error.message === 'blocked' ? 'x_yt_blocked' : 'playback_error_no_playable_stream') });
   change();
   emit('toast', P.error);
   if (settings.autoSkipNextOnError && ++failures < 4 && P.index < P.queue.length - 1) next();

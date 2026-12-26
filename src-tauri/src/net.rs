@@ -134,6 +134,11 @@ impl Net {
         self.direct.get(self.target(url)).header("user-agent", UA)
     }
 
+    /// Sends exactly the headers the caller sets and follows no redirects.
+    pub fn bare(&self, method: reqwest::Method, url: &Url) -> RequestBuilder {
+        self.direct.request(method, self.target(url))
+    }
+
     /// Introduces itself as MetroWave instead of a browser.
     pub fn get_plain(&self, url: &Url) -> RequestBuilder {
         self.web.get(self.target(url)).header("user-agent", APP_UA)

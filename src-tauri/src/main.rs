@@ -1,12 +1,13 @@
 // No console window next to the player on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use metrowave_desktop::{
     net::Net,
     prefs::Prefs,
     server::{self, App, PORT},
+    services::spotify_account::{COOKIE, HOME, LOGIN_URL},
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -28,6 +29,7 @@ struct Words {
     keep: &'static str,
     quit: &'static str,
     port_busy: &'static str,
+    spotify: &'static str,
 }
 
 fn words() -> Words {
@@ -40,6 +42,7 @@ fn words() -> Words {
             keep: "Zamykaj okno do zasobnika",
             quit: "Zakończ",
             port_busy: "MetroWave nie może się uruchomić, bo inny program zajmuje port 41837. Zamknij go i spróbuj ponownie.",
+            spotify: "Zaloguj się do Spotify",
         }
     } else {
         Words {
@@ -50,6 +53,7 @@ fn words() -> Words {
             keep: "Close window to tray",
             quit: "Quit",
             port_busy: "MetroWave cannot start because another program is using port 41837. Close it and try again.",
+            spotify: "Sign in to Spotify",
         }
     }
 }
@@ -107,7 +111,10 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address))
         .title("MetroWave")
         .inner_size(1180.0, 780.0)
-        .min_inner_size(380.0, 560.0)
+        .min_inner_size(420.0, 560.0)
+        // The interface draws the title bar itself, see ui/js/titlebar.js.
+        .decorations(false)
+        .shadow(true)
         .background_color(tauri::window::Color(15, 13, 18, 255))
         .disable_drag_drop_handler()
         .on_navigation(may_navigate)
@@ -138,6 +145,53 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         })
         .build()?;
     Ok(())
+}
+
+/// Opens Spotify's own login page whenever the interface asks for it. The password is typed there
+/// and never seen here. The window is private: closing it forgets everything but the session.
+async fn spotify_logins(app: AppHandle, service: Arc<App>) {
+    loop {
+        service.spotify_login.notified().await;
+        let main = app.clone();
+        let window = WebviewWindowBuilder::new(&app, "spotify", WebviewUrl::External(Url::parse(LOGIN_URL).expect("valid address")))
+            .title(words().spotify)
+            .inner_size(520.0, 760.0)
+            .center()
+            .incognito(true)
+            .on_navigation(move |url| {
+                if url.host_str() == Some("accounts.google.com") {
+                    // Google refuses to sign in inside other programs.
+                    command(&main, "spotify-google");
+                    return false;
+                }
+                url.scheme() == "https" || url.scheme() == "about"
+            })
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .build();
+        let window = match window {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("spotify window: {error}");
+                command(&app, "spotify-failed");
+                continue;
+            }
+        };
+        let home = Url::parse(HOME).expect("valid address");
+        while app.get_webview_window("spotify").is_some() {
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(800)) => {}
+                () = service.spotify_login.notified() => {
+                    let _ = window.set_focus();
+                }
+            }
+            let cookies = window.cookies_for_url(home.clone()).unwrap_or_default();
+            let Some(session) = cookies.iter().find(|c| c.name() == COOKIE && !c.value().is_empty()) else { continue };
+            let accepted = service.spotify.connect(&service.net, session.value().to_owned()).await;
+            let _ = window.destroy();
+            command(&app, if accepted { "spotify-connected" } else { "spotify-failed" });
+            break;
+        }
+    }
 }
 
 fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {
@@ -190,7 +244,7 @@ fn main() {
             tauri_plugin_window_state::StateFlags::SIZE
                 | tauri_plugin_window_state::StateFlags::POSITION
                 | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-        ).build())
+        ).with_denylist(&["spotify"]).build())
         .setup(|app| {
             let handle = app.handle().clone();
             let listener = match tauri::async_runtime::block_on(TcpListener::bind(("127.0.0.1", PORT))) {
@@ -206,8 +260,9 @@ fn main() {
             // Development builds can talk to a stand-in for the music services.
             #[cfg(debug_assertions)]
             let net = std::env::var("METROWAVE_MIRROR").map_or_else(|_| Net::new(), |base| Net::mirrored(&base))?;
-            let service = App::new(net, PORT);
-            tauri::async_runtime::spawn(server::run(listener, service));
+            let service = Arc::new(App::new(net, PORT, app.path().app_config_dir().ok()));
+            tauri::async_runtime::spawn(server::run(listener, service.clone()));
+            tauri::async_runtime::spawn(spotify_logins(handle.clone(), service));
 
             let prefs = Arc::new(Prefs::load(app.path().app_config_dir()?.join("desktop.json")));
             let tray = create_tray(&handle, prefs.clone());
@@ -219,6 +274,10 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 let target = window.clone();
                 window.on_window_event(move |event| {
+                    if let WindowEvent::Destroyed = event {
+                        // An open Spotify login would otherwise keep the program running.
+                        target.app_handle().exit(0);
+                    }
                     if let WindowEvent::CloseRequested { api, .. } = event {
                         if has_tray && prefs.close_to_tray() {
                             api.prevent_close();

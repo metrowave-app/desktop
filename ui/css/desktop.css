@@ -9,7 +9,7 @@
 .keys { display: flex; gap: 6px; flex: none; }
 kbd { min-width: 28px; padding: 3px 8px; border-radius: 8px; background: var(--surface-container-highest); color: var(--on-surface-variant); font: 500 12px/18px system-ui, sans-serif; text-align: center; }
 
-.scroll-btn { position: fixed; z-index: 8; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-container-highest); color: var(--on-surface); box-shadow: 0 2px 10px #0006; opacity: 0; pointer-events: none; transition: opacity .15s, background .2s; }
+.scroll-btn { position: fixed; z-index: 6; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-container-highest); color: var(--on-surface); box-shadow: 0 2px 10px #0006; opacity: 0; pointer-events: none; transition: opacity .15s, background .2s; }
 .scroll-btn.show { opacity: 1; pointer-events: auto; }
 .scroll-btn:hover { background: var(--primary); color: var(--on-primary); }
 .scroll-btn.back .ic { transform: scaleX(-1); }
@@ -17,3 +17,30 @@ kbd { min-width: 28px; padding: 3px 8px; border-radius: 8px; background: var(--s
 
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--on-surface-variant) 45%, transparent) transparent; }
 .carousel, .song-grid, .dial-pager, .chips, .lyrics { scrollbar-width: none; }
+
+/* one bar: the window buttons sit in the app's own top bar */
+.own-titlebar { --controls: 156px; }
+.window-controls { position: fixed; top: 0; right: 0; z-index: 95; display: flex; height: 64px; padding-left: 8px; color: var(--on-surface-variant); }
+.window-controls::before { content: ""; align-self: center; width: 1px; height: 24px; margin-right: 3px; background: var(--outline-variant); }
+/* The whole height reaches the screen edge, only the circle inside is visible. */
+.window-btn { width: 48px; height: 64px; display: grid; place-items: center; }
+.window-btn span { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; transition: background .15s, color .15s, border-radius .2s; }
+.window-btn:hover span { background: color-mix(in srgb, currentColor 14%, transparent); color: var(--on-surface); }
+.window-btn:active span { border-radius: 12px; }
+.window-btn.close:hover span { background: #c42b1c; color: #fff; }
+.own-titlebar .top-bar { padding-right: var(--controls); }
+.own-titlebar .source-btn { min-width: 0; }
+.own-titlebar .player-in { padding-top: 8px; }
+.own-titlebar .source { margin-right: max(0px, calc(var(--controls) - max(24px, (100vw - 1200px) / 2 + 24px))); }
+.own-titlebar .queue-top { padding: 8px var(--controls) 8px 4px; }
+.own-titlebar:has(.player.open[data-bg=BLURRED_ARTWORK]):not(:has(.queue.open)) .window-controls { color: #fff; }
+.brand { display: none; }
+@media (min-width: 840px) { .brand { display: block; position: fixed; z-index: 7; top: 14px; left: 30px; border-radius: 10px; } }
+
+/* playlist covers */
+.covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 10px; margin-top: 16px; padding: 4px; }
+.cover { aspect-ratio: 1; border-radius: 14px; overflow: hidden; outline: 0 solid var(--primary); outline-offset: 2px; transition: border-radius .2s, transform .2s var(--spring); }
+.cover:hover { transform: scale(1.04); }
+.cover[aria-checked=true] { border-radius: 22px; outline-width: 3px; }
+.cover img { width: 100%; height: 100%; object-fit: cover; }
+.cover .art { height: 100%; border-radius: 0; }
