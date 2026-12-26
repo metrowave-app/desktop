@@ -5,6 +5,7 @@ import { loginCommands } from './accounts.js';
 import { spAccount, ytAccount } from './api.js';
 import { toast, overlayOpen, closeAll } from './ui.js';
 import { mountTitlebar } from './titlebar.js';
+import { updateNews } from './updates.js';
 import { mountDiscord } from './discord.js';
 import { closePlayer, playerOpen } from './nowplaying.js';
 
@@ -103,6 +104,7 @@ function title() {
 const COMMANDS = {
   toggle, next, previous,
   ...loginCommands,
+  update: updateNews,
   saved: () => toast(t('x_saved')),
   'save-failed': () => toast(t('error_occurred')),
 };
@@ -114,6 +116,7 @@ export function mountDesktop({ openTab }) {
   keys(openTab);
   scrollButtons();
   mountTitlebar();
+  updateNews();
   spAccount.refresh();
   ytAccount.refresh();
   on('tab', openTab);

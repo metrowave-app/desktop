@@ -19,6 +19,7 @@ use url::form_urlencoded;
 use crate::{
     assets,
     net::Net,
+    update::Updater,
     services::{self, addon, discord::Discord, images, login, lyrics, session_file::SessionFile, soundcloud, spotify, spotify_account, youtube, youtube_account},
 };
 
@@ -30,6 +31,7 @@ pub struct App {
     pub soundcloud: soundcloud::Session,
     pub discord: Discord,
     pub spotify: spotify_account::Account,
+    pub updater: Updater,
     pub youtube: youtube_account::Account,
     /// Asks the window code to open a login page.
     pub logins: mpsc::UnboundedSender<login::Request>,
@@ -42,10 +44,10 @@ pub struct App {
 
 impl App {
     /// `data` is the folder for saved sign-ins. Without it nothing is written.
-    pub fn new(net: Net, port: u16, data: Option<PathBuf>, logins: mpsc::UnboundedSender<login::Request>) -> Self {
+    pub fn new(net: Net, port: u16, data: Option<PathBuf>, logins: mpsc::UnboundedSender<login::Request>, updater: Updater) -> Self {
         let spotify = spotify_account::Account::load(SessionFile::new(data.as_ref(), "spotify.json"));
         let youtube = youtube_account::Account::load(SessionFile::new(data.as_ref(), "youtube.json"));
-        Self { net, spotify, youtube, logins, soundcloud_token: Mutex::default(), soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
+        Self { net, spotify, youtube, logins, updater, soundcloud_token: Mutex::default(), soundcloud: Default::default(), discord: Default::default(), country: system_country(), host: format!("127.0.0.1:{port}") }
     }
 }
 
@@ -106,6 +108,7 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
         Some(("sc-follow", id)) => soundcloud::write(&app, method, headers, soundcloud::Kind::Follow, id).await,
         Some(("sc", rest)) => soundcloud::read(&app, method, headers, rest, &params).await,
         Some(("spotify-account", rest)) => spotify_account::call(&app, method, rest, &params).await,
+        Some(("update", rest)) => app.updater.call(method, rest),
         Some(("yt-account", rest)) => youtube_account::call(&app, method, rest).await,
         Some(("login", provider)) => match to_bytes(body, 1 << 14).await {
             Ok(bytes) => login::call(&app, method, provider, &bytes),

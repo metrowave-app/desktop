@@ -69,6 +69,9 @@ jobs:
       - name: Start the program
         shell: pwsh
         run: ./.github/smoke-test.ps1
+      - name: Update the installed program
+        shell: pwsh
+        run: ./.github/update-test.ps1
       - name: Collect files
         run: |
           mkdir out
@@ -94,6 +97,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the program's version
+        # The updater compares these, so a mismatch would offer the same update forever.
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"
       - uses: actions/download-artifact@v8
         with:
           pattern: MetroWave-*

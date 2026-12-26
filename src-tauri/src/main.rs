@@ -1,25 +1,36 @@
 // No console window next to the player on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use metrowave_desktop::{
     net::Net,
     prefs::Prefs,
     server::{self, App, PORT},
     services::login::{self, Provider},
+    update::Updater,
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{DownloadEvent, NewWindowResponse},
-    AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tokio::{net::TcpListener, sync::mpsc};
 
 const DOCUMENTS: [&str; 3] = ["/privacy.html", "/terms.html", "/NOTICE.md"];
 /// Frames of the embedded YouTube player. On Linux they pass through the same check as the window.
 const FRAMES: [&str; 5] = ["youtube.com", "youtube-nocookie.com", "google.com", "doubleclick.net", "googlesyndication.com"];
+
+/// Set when the program closes only to start again in a new version.
+static RESTART: AtomicBool = AtomicBool::new(false);
 
 struct Words {
     show: &'static str,
@@ -31,6 +42,7 @@ struct Words {
     port_busy: &'static str,
     sign_in: &'static str,
     close: &'static str,
+    update: &'static str,
 }
 
 fn words() -> Words {
@@ -45,6 +57,7 @@ fn words() -> Words {
             port_busy: "MetroWave nie może się uruchomić, bo inny program zajmuje port 41837. Zamknij go i spróbuj ponownie.",
             sign_in: "Logowanie do",
             close: "Zamknij",
+            update: "Uruchom ponownie i zaktualizuj do",
         }
     } else {
         Words {
@@ -57,6 +70,7 @@ fn words() -> Words {
             port_busy: "MetroWave cannot start because another program is using port 41837. Close it and try again.",
             sign_in: "Sign in to",
             close: "Close",
+            update: "Restart and update to",
         }
     }
 }
@@ -233,10 +247,38 @@ async fn await_session(app: AppHandle, service: Arc<App>, provider: Provider, wi
     command(&app, "login-closed");
 }
 
-fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {
+/// Passes news about updates on to the interface and the tray, and restarts when asked to.
+async fn updates(app: AppHandle, service: Arc<App>) {
+    let updater = &service.updater;
+    loop {
+        tokio::select! {
+            () = updater.changed.notified() => {
+                command(&app, "update");
+                if let (Some(("ready", version)), Some(tray)) = (updater.news(), app.tray_by_id("main")) {
+                    let handle = app.clone();
+                    // Menus may only be changed on the main thread.
+                    let _ = app.run_on_main_thread(move || {
+                        if let Some(prefs) = handle.try_state::<Arc<Prefs>>() {
+                            let _ = tray_menu(&handle, &prefs, Some(&version)).and_then(|menu| tray.set_menu(Some(menu)));
+                        }
+                    });
+                }
+            }
+            () = updater.restart.notified() => restart(&app),
+        }
+    }
+}
+
+/// Closes the program. A waiting installer starts it again, otherwise it starts itself.
+fn restart(app: &AppHandle) {
+    RESTART.store(true, Ordering::Relaxed);
+    let waiting = app.try_state::<Arc<App>>().is_some_and(|service| service.updater.has_installer());
+    if waiting { app.exit(0) } else { app.request_restart() }
+}
+
+fn tray_menu(app: &AppHandle, prefs: &Prefs, update: Option<&str>) -> tauri::Result<Menu<tauri::Wry>> {
     let w = words();
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let keep = CheckMenuItem::with_id(app, "keep", w.keep, true, prefs.close_to_tray(), None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -246,10 +288,18 @@ fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {
             &item("next", w.next)?,
             &item("previous", w.previous)?,
             &PredefinedMenuItem::separator(app)?,
-            &keep,
+            &CheckMenuItem::with_id(app, "keep", w.keep, true, prefs.close_to_tray(), None::<&str>)?,
             &item("quit", w.quit)?,
         ],
     )?;
+    if let Some(version) = update {
+        menu.prepend_items(&[&item("update", &format!("{} {version}", w.update))?, &PredefinedMenuItem::separator(app)?])?;
+    }
+    Ok(menu)
+}
+
+fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {
+    let menu = tray_menu(app, &prefs, None)?;
     let mut tray = TrayIconBuilder::with_id("main").tooltip("MetroWave").menu(&menu).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
@@ -257,7 +307,8 @@ fn create_tray(app: &AppHandle, prefs: Arc<Prefs>) -> tauri::Result<()> {
     tray.on_menu_event(move |app, event| match event.id().as_ref() {
         "show" => show(app),
         "quit" => app.exit(0),
-        "keep" => prefs.set_close_to_tray(keep.is_checked().unwrap_or(false)),
+        "keep" => prefs.set_close_to_tray(!prefs.close_to_tray()),
+        "update" => restart(app),
         name @ ("toggle" | "next" | "previous") => command(app, name),
         _ => {}
     })
@@ -286,6 +337,12 @@ fn main() {
         ).with_denylist(&["spotify", "soundcloud", "youtube"]).build())
         .setup(|app| {
             let handle = app.handle().clone();
+            let prefs = Arc::new(Prefs::load(app.path().app_config_dir()?.join("desktop.json")));
+            let updater = Updater::new(app.path().app_cache_dir()?.join("updates"), prefs.clone());
+            // Left over when the computer was switched off with the program running.
+            if prefs.auto_update() && updater.install_pending(true) {
+                std::process::exit(0);
+            }
             let listener = match tauri::async_runtime::block_on(TcpListener::bind(("127.0.0.1", PORT))) {
                 Ok(listener) => listener,
                 Err(error) => {
@@ -300,12 +357,18 @@ fn main() {
             #[cfg(debug_assertions)]
             let net = std::env::var("METROWAVE_MIRROR").map_or_else(|_| Net::new(), |base| Net::mirrored(&base))?;
             let (sender, wanted) = mpsc::unbounded_channel();
-            let service = Arc::new(App::new(net, PORT, app.path().app_config_dir().ok(), sender));
+            let service = Arc::new(App::new(net, PORT, app.path().app_config_dir().ok(), sender, updater));
             tauri::async_runtime::spawn(server::run(listener, service.clone()));
-            tauri::async_runtime::spawn(logins(handle.clone(), service, wanted));
+            tauri::async_runtime::spawn(logins(handle.clone(), service.clone(), wanted));
+            tauri::async_runtime::spawn({
+                let service = service.clone();
+                async move { service.updater.run(&service.net).await }
+            });
+            app.manage(service.clone());
+            app.manage(prefs.clone());
 
-            let prefs = Arc::new(Prefs::load(app.path().app_config_dir()?.join("desktop.json")));
             let tray = create_tray(&handle, prefs.clone());
+            tauri::async_runtime::spawn(updates(handle.clone(), service));
             if let Err(error) = &tray {
                 eprintln!("tray: {error}");
             }
@@ -330,5 +393,12 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("MetroWave could not start")
-        .run(|_, _| {});
+        .run(|app, event| {
+            // A waiting update is installed once the program is closed.
+            if let RunEvent::Exit = event {
+                if let Some(service) = app.try_state::<Arc<App>>() {
+                    service.updater.install_pending(RESTART.load(Ordering::Relaxed));
+                }
+            }
+        });
 }

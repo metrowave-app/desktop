@@ -2,6 +2,7 @@
 import { h, icon, t, on, bind, emit, settings, DEFAULTS, LOCALES, lib, save, without, applyTheme, exportLibrary, importLibrary, audioStore } from './core.js';
 import { VERSION } from './config.js';
 import { discordStatus } from './discord.js';
+import { updateCard } from './updates.js';
 import { accountsPage, connectedNames } from './accounts.js';
 import { P, setSpeed } from './player.js';
 import { addons, scAccount, spAccount, ytAccount, listenBrainz } from './api.js';
@@ -136,6 +137,7 @@ const PAGES = {
   } },
   about: { title: () => t('about'), body: () => [
     h('div.about-head', {}, h('img', { src: 'icons/icon-192.png', alt: '', width: '96', height: '96' }), h('h2.headline-m', {}, 'MetroWave'), h('p.body-m.dim', {}, `${t('x_web_version')} ${VERSION}`)),
+    updateCard(),
     group(null, link('Outlined.OpenInNew', 'MetroWave Desktop', SOURCE), link('Outlined.OpenInNew', t('x_original'), ORIGINAL), link('Outlined.OpenInNew', 'Metrolist', 'https://github.com/MetrolistGroup/Metrolist')),
     group(null, link('Outlined.Description', 'MIT / GPL-3.0', 'NOTICE.md'), link('Outlined.Security', t('x_privacy'), 'privacy.html'), link('Outlined.Description', t('x_terms'), 'terms.html')),
   ] },

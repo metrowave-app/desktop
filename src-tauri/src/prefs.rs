@@ -9,13 +9,15 @@ use serde::{Deserialize, Serialize};
 pub struct Values {
     /// Closing the window keeps the music playing in the tray.
     pub close_to_tray: bool,
+    /// New versions are downloaded and installed without asking.
+    pub auto_update: bool,
 }
 
 #[allow(clippy::derivable_impls)] // Differs per system.
 impl Default for Values {
     fn default() -> Self {
         // Some Linux desktops, such as plain GNOME, have no tray to restore the window from.
-        Self { close_to_tray: cfg!(windows) }
+        Self { close_to_tray: cfg!(windows), auto_update: true }
     }
 }
 
@@ -35,8 +37,20 @@ impl Prefs {
     }
 
     pub fn set_close_to_tray(&self, on: bool) {
+        self.change(|values| values.close_to_tray = on);
+    }
+
+    pub fn auto_update(&self) -> bool {
+        self.values.lock().unwrap().auto_update
+    }
+
+    pub fn set_auto_update(&self, on: bool) {
+        self.change(|values| values.auto_update = on);
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut Values)) {
         let mut values = self.values.lock().unwrap();
-        values.close_to_tray = on;
+        edit(&mut values);
         if let Some(dir) = self.path.parent() {
             let _ = fs::create_dir_all(dir);
         }

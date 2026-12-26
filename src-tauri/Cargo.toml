@@ -1,6 +1,6 @@
 [package]
 name = "metrowave"
-version = "1.0.0"
+version = "1.1.0"
 description = "MetroWave for Windows and Linux"
 edition = "2021"
 license = "MIT AND GPL-3.0-only"
@@ -33,6 +33,7 @@ rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.10"
+sha2 = "0.10"
 sys-locale = "0.3"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"

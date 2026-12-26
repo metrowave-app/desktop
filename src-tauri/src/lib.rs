@@ -6,3 +6,4 @@ pub mod net;
 pub mod prefs;
 pub mod server;
 pub mod services;
+pub mod update;

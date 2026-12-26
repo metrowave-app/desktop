@@ -21,6 +21,7 @@ Instalator nie jest podpisany certyfikatem, więc Windows może pokazać ostrze�
 - Jeden pasek na górze: ustawienia i przyciski okna w tej samej linii, przeciąganie i podwójne kliknięcie jak w zwykłym oknie
 - Konta Spotify, SoundCloud i YouTube Music na jednym ekranie: playlisty, polubione i strona główna. Muzyka ze Spotify gra z SoundCloud lub YouTube Music
 - Gotowe okładki playlist
+- Aktualizacje w tle: Ustawienia, O aplikacji
 - Klawisze multimedialne, skróty klawiszowe i regulacja głośności
 - Discord Rich Presence: Ustawienia, Integracje, Discord
 - Biblioteka z PWA: zapisz kopię w PWA i przywróć ją w Ustawienia, Pamięć
@@ -52,6 +53,12 @@ METROWAVE_WORKER=/sciezka/do/PWA/_worker.js cargo test
 
 Zmień wersję w `src-tauri/Cargo.toml` i `ui/js/config.js`, a potem wypchnij tag, na przykład `v1.0.1`. GitHub Actions zbuduje paczki i doda je do Releases.
 
+### Jak działają aktualizacje
+
+Program sprawdza ostatnie wydanie w Releases 20 sekund po starcie i co 6 godzin. Pobiera plik dla swojego rodzaju instalacji i używa go tylko wtedy, gdy zgadza się suma SHA-256 podana przez GitHub. Instalator Windows uruchamia się bez okien po zamknięciu programu, a wersja portable i AppImage podmieniają swój plik. Pakiety `.deb` i `.rpm` należą do systemu, więc program tylko informuje o nowej wersji.
+
+Wersje oznaczone jako pre-release nie są proponowane. Nie zmieniaj nazw plików w wydaniu, bo program je po nich rozpoznaje.
+
 ## Struktura
 
 | Ścieżka | Rola |
@@ -59,6 +66,7 @@ Zmień wersję w `src-tauri/Cargo.toml` i `ui/js/config.js`, a potem wypchnij ta
 | `ui/` | interfejs wbudowany w program |
 | `src-tauri/src/main.rs` | okno, zasobnik, zapisywanie plików |
 | `src-tauri/src/server.rs` | lokalny serwer na `127.0.0.1:41837`, dostępny tylko dla okna programu |
+| `src-tauri/src/update.rs` | aktualizacje |
 | `src-tauri/src/services/` | SoundCloud, YouTube Music, konta i logowanie, teksty, dodatki, Discord |
 | `ui/js/titlebar.js` | pasek tytułu |
 | `tools/make-covers.mjs` | rysuje okładki playlist z `ui/covers/playlists` |

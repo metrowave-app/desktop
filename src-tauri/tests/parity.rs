@@ -18,7 +18,9 @@ async fn answers_match_the_worker() {
     let mirror = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut app = App::new(Net::mirrored(&format!("http://127.0.0.1:{mirror}")).unwrap(), port, None, tokio::sync::mpsc::unbounded_channel().0);
+    let prefs = std::sync::Arc::new(metrowave_desktop::prefs::Prefs::load("/nonexistent/desktop.json".into()));
+    let updater = metrowave_desktop::update::Updater::new("/nonexistent".into(), prefs);
+    let mut app = App::new(Net::mirrored(&format!("http://127.0.0.1:{mirror}")).unwrap(), port, None, tokio::sync::mpsc::unbounded_channel().0, updater);
     app.country = "US".into();
     tokio::spawn(async move { axum::serve(listener, router(app.into())).await });
     let status = tokio::task::spawn_blocking(move || {
