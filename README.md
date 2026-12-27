@@ -1,6 +1,6 @@
 # MetroWave Desktop
 
-[MetroWave](https://github.com/metrowave-app/metrowave) for Windows and Linux, written in Rust. The interface comes from [MetroWave PWA](https://github.com/metrowave-app/PWA), and requests to music services are handled by a server built into the app. No Cloudflare or other hosting is needed.
+[MetroWave](https://github.com/metrowave-app/metrowave) for Windows, macOS and Linux, written in Rust. The interface comes from [MetroWave PWA](https://github.com/metrowave-app/PWA), and requests to music services are handled by a server built into the app. No Cloudflare or other hosting is needed.
 
 ## Installation
 
@@ -9,11 +9,14 @@ Builds are available in the Actions tab, in the latest completed **Build** run, 
 | System | File |
 | :--- | :--- |
 | Windows 10 and 11 | `MetroWave_*_x64-setup.exe`, or `MetroWave-portable.exe` (no installation) |
+| macOS (Intel and Apple Silicon) | `MetroWave_*_universal.dmg` |
 | Debian, Ubuntu, Mint | `MetroWave_*_amd64.deb` |
 | Fedora, openSUSE | `MetroWave-*.x86_64.rpm` |
 | Other distributions | `MetroWave_*_amd64.AppImage` |
 
 The installer is not signed with a certificate, so Windows may show a SmartScreen warning.
+
+The macOS app is not notarized. If macOS blocks it on first launch, open System Settings → Privacy & Security and choose **Open Anyway**. It does not update itself yet; it only tells you about new versions.
 
 ## Desktop features
 
