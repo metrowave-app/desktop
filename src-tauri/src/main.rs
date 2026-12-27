@@ -394,6 +394,11 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("MetroWave could not start")
         .run(|app, event| {
+            // A click on the Dock icon brings back a window closed to the menu bar.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show(app);
+            }
             // A waiting update is installed once the program is closed.
             if let RunEvent::Exit = event {
                 if let Some(service) = app.try_state::<Arc<App>>() {
