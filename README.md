@@ -1,38 +1,38 @@
 # MetroWave Desktop
 
-[MetroWave](https://github.com/metrowave-app/metrowave) dla systemów Windows i Linux, napisany w Ruście. Interfejs pochodzi z [MetroWave PWA](https://github.com/metrowave-app/PWA), a zapytania do serwisów muzycznych obsługuje serwer wbudowany w program. Nie potrzebuje Cloudflare ani żadnego hostingu.
+[MetroWave](https://github.com/metrowave-app/metrowave) for Windows and Linux, written in Rust. The interface comes from [MetroWave PWA](https://github.com/metrowave-app/PWA), and requests to music services are handled by a server built into the app. No Cloudflare or other hosting is needed.
 
-## Instalacja
+## Installation
 
-Gotowe pliki są w zakładce Actions, w najnowszym zakończonym przebiegu **Build**, a po dodaniu taga także w Releases.
+Builds are available in the Actions tab, in the latest completed **Build** run, and in Releases once a tag has been added.
 
-| System | Plik |
+| System | File |
 | :--- | :--- |
-| Windows 10 i 11 | `MetroWave_*_x64-setup.exe` lub wersja bez instalacji `MetroWave-portable.exe` |
+| Windows 10 and 11 | `MetroWave_*_x64-setup.exe`, or `MetroWave-portable.exe` (no installation) |
 | Debian, Ubuntu, Mint | `MetroWave_*_amd64.deb` |
 | Fedora, openSUSE | `MetroWave-*.x86_64.rpm` |
-| Inne dystrybucje | `MetroWave_*_amd64.AppImage` |
+| Other distributions | `MetroWave_*_amd64.AppImage` |
 
-Instalator nie jest podpisany certyfikatem, więc Windows może pokazać ostrzeżenie SmartScreen.
+The installer is not signed with a certificate, so Windows may show a SmartScreen warning.
 
-## Funkcje na komputerze
+## Desktop features
 
-- Zasobnik systemowy ze sterowaniem i opcją odtwarzania po zamknięciu okna
-- Jeden pasek na górze: ustawienia i przyciski okna w tej samej linii, przeciąganie i podwójne kliknięcie jak w zwykłym oknie
-- Konta Spotify, SoundCloud i YouTube Music na jednym ekranie: playlisty, polubione i strona główna. Muzyka ze Spotify gra z SoundCloud lub YouTube Music
-- Gotowe okładki playlist
-- Aktualizacje w tle: Ustawienia, O aplikacji
-- Klawisze multimedialne, skróty klawiszowe i regulacja głośności
-- Discord Rich Presence: Ustawienia, Integracje, Discord
-- Biblioteka z PWA: zapisz kopię w PWA i przywróć ją w Ustawienia, Pamięć
+- System tray with playback controls and an option to keep playing after the window is closed
+- A single top bar: settings and window buttons on one line, with dragging and double-click behaving like a regular window
+- Spotify, SoundCloud and YouTube Music accounts on one screen: playlists, likes and Home. Music from Spotify plays through SoundCloud or YouTube Music
+- Ready-made playlist covers
+- Background updates: Settings, About
+- Media keys, keyboard shortcuts and volume control
+- Discord Rich Presence: Settings, Integrations, Discord
+- Library transfer from the PWA: save a backup in the PWA and restore it in Settings, Storage
 
 ## Discord Rich Presence
 
-Preset MetroWave pokazuje `🎤 Słucha: tytuł - wykonawca` i `🔑 Na: źródło`. Oba wiersze zmieniają się na żywo. Presety są w `ui/js/discord.js`, a ID aplikacji, grafika i przyciski w `src-tauri/src/services/discord.rs`. We własnym presecie działają pola `{title}`, `{artist}`, `{album}` i `{source}`.
+The MetroWave preset shows `🎤 Listening to: title - artist` and `🔑 On: source`, in the app's language. Both lines update live. Presets are in `ui/js/discord.js`; the application ID, artwork and buttons are in `src-tauri/src/services/discord.rs`. Custom presets support the `{title}`, `{artist}`, `{album}` and `{source}` fields.
 
-## Budowanie
+## Building
 
-Wymagane: Rust 1.92 lub nowszy i Node.js. Na Debianie i Ubuntu także:
+Requires Rust 1.92 or newer and Node.js. On Debian and Ubuntu, also install:
 
 ```bash
 sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
@@ -42,39 +42,39 @@ sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-
 npx @tauri-apps/cli@2 build
 ```
 
-Pliki trafiają do `src-tauri/target/release/bundle`. Test zgodności z oryginalnym `_worker.js`:
+Output goes to `src-tauri/target/release/bundle`. To run the parity test against the original `_worker.js`:
 
 ```bash
 cd src-tauri
-METROWAVE_WORKER=/sciezka/do/PWA/_worker.js cargo test
+METROWAVE_WORKER=/path/to/PWA/_worker.js cargo test
 ```
 
-### Nowe wydanie
+### New release
 
-Zmień wersję w `src-tauri/Cargo.toml` i `ui/js/config.js`, a potem wypchnij tag, na przykład `v1.0.1`. GitHub Actions zbuduje paczki i doda je do Releases.
+Change the version in `src-tauri/Cargo.toml` and `ui/js/config.js`, then push a tag such as `v1.0.1`. GitHub Actions builds the packages and adds them to Releases.
 
-### Jak działają aktualizacje
+### How updates work
 
-Program sprawdza ostatnie wydanie w Releases 20 sekund po starcie i co 6 godzin. Pobiera plik dla swojego rodzaju instalacji i używa go tylko wtedy, gdy zgadza się suma SHA-256 podana przez GitHub. Instalator Windows uruchamia się bez okien po zamknięciu programu, a wersja portable i AppImage podmieniają swój plik. Pakiety `.deb` i `.rpm` należą do systemu, więc program tylko informuje o nowej wersji.
+The app checks the latest release in Releases 20 seconds after startup and then every 6 hours. It downloads the file matching your installation type and uses it only if its SHA-256 matches the one reported by GitHub. The Windows installer runs silently after the app is closed, while the portable and AppImage versions replace their own file. `.deb` and `.rpm` packages are managed by the system, so the app only notifies you about a new version.
 
-Wersje oznaczone jako pre-release nie są proponowane. Nie zmieniaj nazw plików w wydaniu, bo program je po nich rozpoznaje.
+Pre-releases are not offered. Do not rename the files in a release, because the app identifies them by name.
 
-## Struktura
+## Structure
 
-| Ścieżka | Rola |
+| Path | Role |
 | :--- | :--- |
-| `ui/` | interfejs wbudowany w program |
-| `src-tauri/src/main.rs` | okno, zasobnik, zapisywanie plików |
-| `src-tauri/src/server.rs` | lokalny serwer na `127.0.0.1:41837`, dostępny tylko dla okna programu |
-| `src-tauri/src/update.rs` | aktualizacje |
-| `src-tauri/src/services/` | SoundCloud, YouTube Music, konta i logowanie, teksty, dodatki, Discord |
-| `ui/js/titlebar.js` | pasek tytułu |
-| `tools/make-covers.mjs` | rysuje okładki playlist z `ui/covers/playlists` |
+| `ui/` | interface embedded in the app |
+| `src-tauri/src/main.rs` | window, tray, file saving |
+| `src-tauri/src/server.rs` | local server on `127.0.0.1:41837`, accessible only to the app window |
+| `src-tauri/src/update.rs` | updates |
+| `src-tauri/src/services/` | SoundCloud, YouTube Music, accounts and sign-in, lyrics, add-ons, Discord |
+| `ui/js/titlebar.js` | title bar |
+| `tools/make-covers.mjs` | draws the playlist covers in `ui/covers/playlists` |
 
-Logowanie otwiera prawdziwą stronę serwisu w prywatnym oknie. Metody, które tam nie działają, ukrywa skrypt `services/login_page.js`, który nadaje też stronom kolory aplikacji i pasek z prawdziwym adresem. Sesje Spotify i YouTube Music są w plikach `spotify.json` i `youtube.json` w folderze konfiguracji programu, poza interfejsem. Dane odtwarzacza webowego Spotify (wersja, skróty zapytań) są stałymi w `services/spotify_account.rs` i mogą wymagać aktualizacji razem z wersją w Kotlinie.
+Signing in opens the service's real page in a private window. The `services/login_page.js` script hides sign-in methods that don't work there, and also applies the app's colors to these pages and adds a bar showing the real address. Spotify and YouTube Music sessions are stored in `spotify.json` and `youtube.json` in the app's config folder, outside the interface. The Spotify web player data (version, query hashes) are constants in `services/spotify_account.rs` and may need updating together with the Kotlin version.
 
-Nie zmieniaj portu: biblioteka i ustawienia są przypisane do tego adresu.
+Do not change the port: the library and settings are tied to this address.
 
-## Licencja
+## License
 
-[MIT](LICENSE). Części przeniesione z MetroWave i Metrolist pozostają na GPL-3.0, więc cały program rozpowszechniaj zgodnie z GPL-3.0. Szczegóły są w [NOTICE.md](NOTICE.md).
+[MIT](LICENSE). Parts ported from MetroWave and Metrolist remain under GPL-3.0, so distribute the program as a whole under GPL-3.0. See [NOTICE.md](NOTICE.md) for details.
