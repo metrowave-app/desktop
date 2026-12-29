@@ -17,6 +17,12 @@ const textBlock = (title, note) => h('span.set-text', {}, h('span.body-l', {}, t
 const nav = (ic, title, note, run) => h('button.set-row', { type: 'button', onclick: run }, ic && h('span.set-ic', {}, icon(ic, 24)), textBlock(title, note), icon('Filled.KeyboardArrowRight', 20));
 const link = (ic, title, href) => h('a.set-row', { href, target: href.startsWith('http') ? '_blank' : null, rel: 'noopener' }, h('span.set-ic', {}, icon(ic, 24)), textBlock(title), icon('Outlined.OpenInNew', 18));
 const act = (title, note, run, cls = '') => h('button.set-row', { type: 'button', onclick: run, class: cls }, textBlock(title, note));
+function homeSectionToggle(key, title) {
+  const el = h('button.set-row', { type: 'button', role: 'switch', onclick: () => (settings.homeSectionVisibility = { ...settings.homeSectionVisibility, [key]: settings.homeSectionVisibility[key] === false }) }, textBlock(title), h('span.switch', {}, h('i', {}, icon('Filled.Check', 14))));
+  const sync = () => el.setAttribute('aria-checked', String(settings.homeSectionVisibility[key] !== false));
+  sync();
+  return bind(el, 'setting:homeSectionVisibility', sync);
+}
 function toggle(key, title, note, after) {
   const el = h('button.set-row', { type: 'button', role: 'switch', onclick: () => ((settings[key] = !settings[key]), after?.()) }, textBlock(title, note), h('span.switch', {}, h('i', {}, icon('Filled.Check', 14))));
   const sync = () => el.setAttribute('aria-checked', String(!!settings[key]));
@@ -92,13 +98,14 @@ const PAGES = {
     const countries = 'PL DE GB US FR ES IT NL SE NO FI DK CZ SK UA LT LV EE AT CH BE PT IE RO HU BG GR HR SI TR CA AU NZ BR MX AR CL CO JP KR IN ID PH TH VN ZA'.split(' ').map((c) => [c, region.of(c)]).sort((a, b) => a[1].localeCompare(b[1]));
     return [
       group(t('settings_localization'), choice('appLanguage', t('app_language'), [['SYSTEM', t('device_language')], ...names]), choice('contentLanguage', t('settings_content_language'), [['SYSTEM', t('device_language')], ...names.filter(([c]) => /^[a-z]{2}(-[A-Z]{2})?$/.test(c))]), choice('contentCountry', t('settings_content_country'), [['SYSTEM', t('automatic')], ...countries])),
-      group(t('content_filters_filtering'), toggle('hideExplicit', t('hide_explicit'), t('hide_explicit_desc'), () => settings.hideExplicit && (settings.explicitOnly = false)), toggle('explicitOnly', t('explicit_only'), t('explicit_only_desc'), () => settings.explicitOnly && (settings.hideExplicit = false)), toggle('hideVideoSongs', t('hide_video_songs'), t('hide_video_songs_desc')), toggle('hideShortSongs', t('hide_short_songs'), t('hide_short_songs_desc')), slide('minimumSongDurationSeconds', t('minimum_song_duration'), 10, 120, 5, sec)),
+      group(t('content_filters_filtering'), toggle('hideExplicit', t('hide_explicit'), t('hide_explicit_desc'), () => settings.hideExplicit && (settings.explicitOnly = false)), toggle('explicitOnly', t('explicit_only'), t('explicit_only_desc'), () => settings.explicitOnly && (settings.hideExplicit = false)), toggle('hideVideoSongs', t('hide_video_songs'), t('hide_video_songs_desc')), toggle('hidePodcasts', t('hide_podcasts'), t('hide_podcasts_desc')), toggle('hideShortSongs', t('hide_short_songs'), t('hide_short_songs_desc')), slide('minimumSongDurationSeconds', t('minimum_song_duration'), 10, 120, 5, sec)),
+      group(t('settings_home_sections'), ...[['speed_dial', t('speed_dial')], ['recent', t('soundcloud_recently_played')], ['quick_picks', t('quick_picks')], ['keep_listening', t('keep_listening')], ['forgotten', t('forgotten_favorites')], ...(settings.homeSectionTitles || []).map((title) => [title, title])].map(([key, label]) => homeSectionToggle(key, label))),
       group(t('appearance_auto_playlists'), toggle('showLikedPlaylist', t('appearance_show_liked_playlist')), toggle('showDownloadedPlaylist', t('appearance_show_downloaded_playlist')), toggle('showTopPlaylist', t('appearance_show_top_playlist'))),
     ];
   } },
   privacy: { title: () => t('privacy_settings_title'), body: () => [
     group(t('history'), toggle('pauseListenHistory', t('pause_listen_history')), slide('historyDuration', t('history_duration'), 5, 120, 5, sec, t('history_duration_desc')), toggle('pauseSearchHistory', t('pause_search_history')), toggle('hideRecentSearches', t('hide_recent_searches')), act(t('clear_search_history'), t('settings_clear_search_history_description'), () => dialog({ title: t('clear_search_history'), body: t('settings_clear_search_history_confirm_message'), ok: t('clear'), danger: true, onok: () => (settings.searchHistory = []) }))),
-    group(t('privacy_blocklists'), nav(null, t('blocked_artists'), t('blocked_artists_desc'), open('blocked')), nav(null, t('hidden_home_items'), t('hidden_home_items_desc'), open('hidden'))),
+    group(t('privacy_blocklists'), nav(null, t('blocked_artists'), t('blocked_artists_desc'), open('blocked')), nav(null, t('blocked_songs'), t('blocked_songs_desc'), open('blockedSongs')), nav(null, t('hidden_home_items'), t('hidden_home_items_desc'), open('hidden')), nav(null, t('hidden_library_items'), t('hidden_library_items_desc'), open('hiddenLibrary'))),
     group(null, link('Outlined.Security', t('x_privacy'), 'privacy.html'), link('Outlined.Description', t('x_terms'), 'terms.html'), act(t('x_delete_all'), null, () => dialog({ title: t('x_delete_all'), body: t('x_delete_all_q'), ok: t('delete'), danger: true, async onok() {
       await Promise.allSettled([spAccount.logout(), ytAccount.logout()]);
       localStorage.removeItem('metrowave.settings');
@@ -108,7 +115,9 @@ const PAGES = {
     } }), 'danger')),
   ] },
   blocked: { title: () => t('blocked_artists'), body: () => [listOf('blocked', 'unblock', 'blocked_artists_empty')] },
+  blockedSongs: { title: () => t('blocked_songs'), body: () => [listOf('blockedSongs', 'remove_dislike', 'blocked_songs_empty')] },
   hidden: { title: () => t('hidden_home_items'), body: () => [listOf('hidden', 'show_again', 'hidden_home_items_empty')] },
+  hiddenLibrary: { title: () => t('hidden_library_items'), body: () => [listOf('hiddenLibrary', 'show_again', 'hidden_library_items_empty')] },
   storage: { title: () => t('x_storage'), body: () => {
     const used = act(t('x_used'), '…', () => {});
     navigator.storage?.estimate?.().then((e) => (used.querySelector('.dim').textContent = `${(e.usage / 1048576).toFixed(1)} MB`));
@@ -143,7 +152,7 @@ const PAGES = {
   ] },
   integrations: { title: () => t('integrations'), body: () => [
     group(null, nav('Outlined.AccountCircle', t('x_accounts'), connectedNames() || t('x_accounts_none'), open('accounts'))),
-    group(t('general'), nav('Outlined.Extension', t('bitchord_addons'), t('bitchord_addons_summary'), open('addons')), nav('Desktop.Chat', 'Discord', t('x_dc_note'), open('discord')), nav('Outlined.MusicNote', t('brand_listenbrainz'), settings.listenBrainzUsername || t('settings_listenbrainz_overview'), open('listenbrainz'))),
+    group(t('general'), toggle('spotifySearchEnabled', t('spotify_search'), t('spotify_search_desc')), nav('Outlined.Extension', t('bitchord_addons'), t('bitchord_addons_summary'), open('addons')), nav('Desktop.Chat', 'Discord', t('x_dc_note'), open('discord')), nav('Outlined.MusicNote', t('brand_listenbrainz'), settings.listenBrainzUsername || t('settings_listenbrainz_overview'), open('listenbrainz'))),
   ] },
   discord: { title: () => 'Discord', body: () => {
     const status = act(t('x_dc_status'), '…', () => check());

@@ -1,6 +1,6 @@
 /* MetroWave Desktop - music sources: SoundCloud, YouTube Music, Spotify links, add-ons, lyrics. GPL-3.0 */
 import { API } from './config.js';
-import { settings, lib, locale, t, artistLine, emit, on } from './core.js';
+import { settings, lib, locale, t, artistLine, emit, on, lastProblem } from './core.js';
 
 class HttpError extends Error {
   constructor(status) {
@@ -9,9 +9,15 @@ class HttpError extends Error {
   }
 }
 async function getJson(url, init) {
-  const response = await fetch(url, init);
-  if (!response.ok) throw new HttpError(response.status);
-  return response.json();
+  try {
+    const response = await fetch(url, init);
+    if (!response.ok) throw new HttpError(response.status);
+    lastProblem.text = null;
+    return response.json();
+  } catch (error) {
+    lastProblem.text = error.status ? `HTTP ${error.status}` : error.message || String(error);
+    throw error;
+  }
 }
 export const deadline = (promise, ms) =>
   Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
@@ -19,10 +25,12 @@ const uniq = (list) => [...new Map(list.filter(Boolean).map((i) => [i.id, i])).v
 
 /** Content filters from Settings → Content. */
 export function visible(items) {
-  const hidden = new Set(lib.hidden.map((i) => i.id));
+  const hidden = new Set([...lib.hidden, ...lib.hiddenLibrary].map((i) => i.id));
   const blocked = new Set(lib.blocked.map((i) => i.id));
+  const blockedSongs = new Set(lib.blockedSongs.map((i) => i.id));
   return items.filter((i) => {
-    if (hidden.has(i.id) || blocked.has(i.id) || i.artists?.some((a) => a.id && blocked.has(a.id))) return false;
+    if (hidden.has(i.id) || blocked.has(i.id) || blockedSongs.has(i.id) || i.artists?.some((a) => a.id && blocked.has(a.id))) return false;
+    if (settings.hidePodcasts && (i.type === 'podcast' || i.podcast)) return false;
     if (i.type !== 'song') return true;
     if (settings.hideExplicit && i.explicit) return false;
     if (settings.explicitOnly && !i.explicit) return false;
@@ -121,7 +129,15 @@ export const soundCloud = {
   },
   async search(query, filter, next) {
     const data = await scPage(filter ? SC_SEARCH[filter] : 'search', next, { q: query });
-    return { items: uniq(rows(data).map((r) => scItem(r, filter === 'ALBUM'))), next: data.next_href || null };
+    const items = uniq(rows(data).map((r) => scItem(r, filter === 'ALBUM')));
+    if (filter || next) return { items, next: data.next_href || null };
+    const summaries = [
+      { title: t('songs'), items: items.filter((i) => i.type === 'song') },
+      { title: t('artists'), items: items.filter((i) => i.type === 'artist') },
+      { title: t('albums'), items: items.filter((i) => i.type === 'album') },
+      { title: t('playlists'), items: items.filter((i) => i.type === 'playlist') },
+    ].filter((s) => s.items.length);
+    return { items, next: data.next_href || null, summaries };
   },
   async suggestions(q) {
     return [...new Set(rows(await sc('search/queries', { q, limit: 10 })).map((r) => r.query).filter(Boolean))];
@@ -279,6 +295,8 @@ function ytBrowseItem(id, title, runs, r) {
   const base = { id, src: 'yt', title, thumb: ytThumb(r.thumbnail || r.thumbnailRenderer), subtitle };
   if (/^UC/.test(id)) return { ...base, type: 'artist' };
   if (/^MPREb_/.test(id)) return { ...base, type: 'album', ...ytMeta(runs.filter((x) => browseId(x))), year: subtitle.match(/\b(19|20)\d\d\b/)?.[0], explicit: explicit(r) };
+  if (/^MPSP/.test(id)) return { ...base, type: 'podcast' };
+  if (/^MPED/.test(id)) return { id: id.slice(4), type: 'song', src: 'yt', title, ...ytMeta(runs), thumb: base.thumb, podcast: true, explicit: explicit(r) };
   if (/^(VL|PL|RD|OLAK)/.test(id)) return { ...base, type: 'playlist', id: id.replace(/^VL/, '') };
   return null;
 }
@@ -329,6 +347,8 @@ function ytSections(data) {
 const YT_FILTER = {
   SONG: 'EgWKAQIIAWoKEAkQBRAKEAMQBA==', VIDEO: 'EgWKAQIQAWoKEAkQChAFEAMQBA==', ALBUM: 'EgWKAQIYAWoKEAkQChAFEAMQBA==',
   ARTIST: 'EgWKAQIgAWoKEAkQChAFEAMQBA==', PLAYLIST: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
+  FEATURED: 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ=', COMMUNITY: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
+  PODCAST: 'EgWKAQJQAWoKEAkQChAFEAMQBA==', EPISODE: 'EgWKAQJIAWoKEAkQChAFEAMQBA==', PROFILE: 'EgWKAQJYAWoSEAUQCRADEAQQEBAVEAoQDhAR',
 };
 export const youTube = {
   async home(next, params) {
@@ -350,20 +370,30 @@ export const youTube = {
     }
     const list = data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
     const items = [];
+    const summaries = [];
     for (const s of list) {
       const card = s.musicCardShelfRenderer;
       if (card) {
         const run = runsOf(card.title)[0];
         const runs = runsOf(card.subtitle);
         const watch = run?.navigationEndpoint?.watchEndpoint?.videoId;
-        items.push(watch
+        const top = [];
+        top.push(watch
           ? { id: watch, type: 'song', src: 'yt', title: run.text, ...ytMeta(runs.filter((r) => browseId(r) || seconds(r.text))), thumb: ytThumb(card.thumbnail), video: find(card, 'musicVideoType')[0] !== 'MUSIC_VIDEO_TYPE_ATV' }
           : browseId(run) && ytBrowseItem(browseId(run), run.text, runs, card));
-        items.push(...ytItems(card.contents));
+        top.push(...ytItems(card.contents));
+        const group = uniq(top);
+        items.push(...group);
+        if (group.length) summaries.push({ title: t('top_results'), items: group });
       }
-      if (s.musicShelfRenderer) items.push(...ytItems(s.musicShelfRenderer.contents));
+      if (s.musicShelfRenderer) {
+        const shelf = ytItems(s.musicShelfRenderer.contents);
+        const title = text(s.musicShelfRenderer.title);
+        items.push(...shelf);
+        if (shelf.length && !/^profiles$/i.test(title)) summaries.push({ title: title || t('songs'), items: shelf });
+      }
     }
-    return { items: uniq(items), next: filter ? ytToken(list.find((s) => s.musicShelfRenderer)?.musicShelfRenderer) : null };
+    return { items: uniq(items), next: filter ? ytToken(list.find((s) => s.musicShelfRenderer)?.musicShelfRenderer) : null, summaries: filter ? null : summaries };
   },
   async suggestions(input) {
     return find(await yt('music/get_search_suggestions', { input }), 'searchSuggestionRenderer').map((s) => text(s.suggestion)).slice(0, 10);
@@ -377,7 +407,7 @@ export const youTube = {
     return { id, type: 'artist', src: 'yt', title: me.name, banner: ytThumb(head.thumbnail), thumb: ytThumb(head.thumbnail), description: text(head.description), subscribers: text(find(head, 'subscriberCountText')[0]), sections: page.sections };
   },
   async collection(id, type) {
-    const data = await yt('browse', { browseId: type === 'album' ? id : 'VL' + id });
+    const data = await yt('browse', { browseId: type === 'album' || type === 'podcast' || String(id).startsWith('MPSP') ? id : 'VL' + id });
     const head = find(data, 'musicResponsiveHeaderRenderer')[0] || find(data, 'musicDetailHeaderRenderer')[0] || {};
     const artists = runsOf(head.straplineTextOne).filter((r) => browseId(r)).map((r) => ({ id: browseId(r), name: r.text }));
     const info = { id, type, src: 'yt', title: text(head.title), thumb: ytThumb(head.thumbnail), artists, subtitle: text(head.subtitle), year: text(head.subtitle).match(/\b(19|20)\d\d\b/)?.[0], description: text(find(head.description, 'description')[0] || {}) };
@@ -424,6 +454,10 @@ export const ytAccount = {
     // "SE" are saved podcast episodes.
     const own = page.sections.flatMap((s) => s.items).filter((i) => i.type === 'playlist' && i.id !== 'LM' && i.id !== 'SE');
     return [ytAccount.liked(), ...uniq(own)];
+  },
+  async podcasts() {
+    const page = ytSections(await yt('browse', { browseId: 'FEmusic_library_podcasts' }));
+    return uniq(page.sections.flatMap((s) => s.items).filter((i) => i.type === 'podcast' || String(i.id).startsWith('MPSP')));
   },
 };
 for (const event of ['spotify', 'youtube', 'setting:soundCloudProfile']) on(event, () => emit('accounts'));
@@ -517,7 +551,7 @@ export async function parseLink(value) {
     const list = url.searchParams.get('list');
     if (list) return { type: 'playlist', src: 'yt', id: list };
     const m = url.pathname.match(/\/(?:channel|browse)\/([\w-]+)/)?.[1];
-    if (m) return m.startsWith('MPREb_') ? { type: 'album', src: 'yt', id: m } : { type: m.startsWith('UC') ? 'artist' : 'playlist', src: 'yt', id: m.replace(/^VL/, '') };
+    if (m) return m.startsWith('MPREb_') ? { type: 'album', src: 'yt', id: m } : m.startsWith('MPSP') ? { type: 'podcast', src: 'yt', id: m } : m.startsWith('MPED') ? { type: 'song', src: 'yt', id: m.slice(4) } : { type: m.startsWith('UC') ? 'artist' : 'playlist', src: 'yt', id: m.replace(/^VL/, '') };
   }
   return null;
 }
@@ -530,7 +564,7 @@ export async function loadLink(link) {
 export const collection = (i) => (i.src === 'sc' ? soundCloud.collection(i.id) : i.src === 'sp' ? spCollection(i.id) : youTube.collection(i.id, i.type));
 export const shareUrl = (i) => i.id === 'sp-liked-tracks' ? null :
   i.src === 'sc' ? scUrl(i.id) : i.src === 'sp' ? (i.type === 'song' ? `https://open.spotify.com/track/${i.id.slice(3)}` : `https://open.spotify.com/${i.id.split('-')[1]}/${i.id.split('-')[2]}`)
-    : i.src !== 'yt' ? null : i.type === 'song' ? `https://music.youtube.com/watch?v=${i.id}` : i.type === 'artist' ? `https://music.youtube.com/channel/${i.id}` : i.type === 'album' ? `https://music.youtube.com/browse/${i.id}` : `https://music.youtube.com/playlist?list=${i.id}`;
+    : i.src !== 'yt' ? null : i.type === 'song' ? `https://music.youtube.com/watch?v=${i.id}` : i.type === 'artist' ? `https://music.youtube.com/channel/${i.id}` : i.type === 'album' || i.type === 'podcast' ? `https://music.youtube.com/browse/${i.id}` : `https://music.youtube.com/playlist?list=${i.id}`;
 
 /* ================= Add-ons (BitChord protocol) ================= */
 const addonGet = async (base, path, params) => {
