@@ -1,8 +1,8 @@
 /* MetroWave Desktop - shared components. GPL-3.0 */
-import { h, icon, t, on, bind, emit, settings, lib, save, thumb, artistLine, time, isLiked, isDownloaded, isSaved, toggleSaved, without, slim, compact } from './core.js';
+import { h, icon, t, on, bind, emit, settings, lib, save, thumb, artistLine, time, isLiked, isDownloaded, isSaved, toggleSaved, without, slim, compact, lastProblem } from './core.js';
 import { coverPicker, coverUrl, randomCover } from './covers.js';
 import { P, current, playSong, playSongs, enqueue, startRadio, toggleLike, download, removeDownload, downloading, setSpeed, setSleep } from './player.js';
-import { shareUrl, soundCloud, collection } from './api.js';
+import { shareUrl, soundCloud, collection, scAccount } from './api.js';
 
 /* ---------- Material shapes as scalable polygons ---------- */
 function wavyShape(lobes, depth, turn = 0) {
@@ -25,7 +25,20 @@ export const iconBtn = (name, label, onclick, cls = '', size = 24) => h('button.
 export const button = (label, onclick, cls = 'filled', ic) => h('button.btn', { class: cls, onclick, type: 'button' }, ic && icon(ic, 18), h('span', {}, label));
 export const spinner = (size = 48) => h('div.loader', { role: 'status', 'aria-label': t('loading'), style: { '--s': size + 'px' } }, h('i'));
 export const empty = (ic, title, hint, action) => h('div.empty', {}, icon(ic, 56), h('p.title-m', {}, title), hint && h('p.body-m.dim', {}, hint), action);
-export const failed = (retry) => empty('Outlined.Error', t(navigator.onLine ? 'error_occurred' : 'x_offline_shell'), null, button(t('try_again'), retry, 'tonal'));
+export const failed = (retry) => empty('Outlined.Error', t(navigator.onLine ? 'error_occurred' : 'x_offline_shell'), navigator.onLine ? lastProblem.text : null, button(t('try_again'), retry, 'tonal'));
+export const isDisliked = (song) => lib.blockedSongs.some((s) => s.id === song?.id);
+export function toggleDislike(song) {
+  lib.blockedSongs = isDisliked(song) ? without(lib.blockedSongs, song.id) : [{ ...slim(song), addedAt: Date.now() }, ...lib.blockedSongs];
+  save('blockedSongs');
+}
+export async function followArtist(item) {
+  const artist = item.type === 'artist' ? item : { id: item.id, type: 'artist', src: item.src, title: item.name || item.title, thumb: item.thumb, n: item.n };
+  toggleSaved(artist);
+  if (artist.src === 'sc' && settings.soundCloudSession) {
+    const n = artist.n || (await soundCloud.artist(artist.id).catch(() => null))?.n;
+    if (n) scAccount.write('follow', n, isSaved(artist)).catch(() => {});
+  }
+}
 
 const COVERS = { liked: 'liked', downloaded: 'downloaded', top: 'top100' };
 export function artwork(item, cls = '', size = 226) {
@@ -185,8 +198,10 @@ export function openItem(item) {
   if (item.type === 'mix') return go({ name: 'list', key: item.id });
   go({ name: 'collection', item: slim(item) });
 }
+export const artistItem = (a, src) => ({ id: a.id, type: 'artist', src, title: a.name, thumb: a.thumb, n: a.n });
 export function subtitle(item) {
   if (item.type === 'artist') return item.followers ? `${t('artist')} • ${compact(item.followers)}` : item.subtitle || t('artist');
+  if (item.type === 'podcast') return item.subtitle || t('podcasts');
   if (item.type === 'song') return [artistLine(item), item.duration && time(item.duration)].filter(Boolean).join(' • ');
   if (item.subtitle && item.src === 'yt') return item.subtitle;
   return [t(item.type), artistLine(item), item.count != null && t('n_song', item.count)].filter(Boolean).join(' • ');
@@ -335,7 +350,8 @@ export function itemMenu(item, context = {}) {
     song && menuRow('Outlined.Sensors', t('start_radio'), close(() => startRadio(item))),
     song && (isDownloaded(item) ? menuRow('Outlined.Delete', t('remove_download'), close(() => removeDownload(item.id))) : menuRow('Outlined.Download', t('action_download'), close(() => download(item)))),
     !song && item.type !== 'artist' && menuRow('Outlined.Download', t('action_download'), withSongs(async (s) => { for (const x of s) await download(x); })),
-    !song && item.src !== 'local' && menuRow(isSaved(item) ? 'Filled.LibraryAddCheck' : 'Outlined.LibraryAdd', t(item.type === 'artist' ? (isSaved(item) ? 'subscribed' : 'subscribe') : isSaved(item) ? 'remove_from_library' : 'add_to_library'), close(() => toggleSaved(item))),
+    !song && item.src !== 'local' && menuRow(isSaved(item) ? 'Filled.LibraryAddCheck' : 'Outlined.LibraryAdd', t(item.type === 'artist' ? (isSaved(item) ? 'subscribed' : 'subscribe') : isSaved(item) ? 'remove_from_library' : 'add_to_library'), close(() => item.type === 'artist' ? followArtist(item) : toggleSaved(item))),
+    song && item.artists?.[0]?.id && menuRow(isSaved({ id: item.artists[0].id }) ? 'Filled.LibraryAddCheck' : 'Outlined.Person', t(isSaved({ id: item.artists[0].id }) ? 'subscribed' : 'subscribe'), close(() => followArtist(artistItem(item.artists[0], item.src))), item.artists[0].name),
     menuRow(pinned(item) ? 'Filled.PushPin' : 'Outlined.PushPin', t(pinned(item) ? 'unpin_from_speed_dial' : 'pin_to_speed_dial'), close(() => {
       lib.pinned = pinned(item) ? without(lib.pinned, item.id) : [...lib.pinned, slim(item)];
       save('pinned');
@@ -351,6 +367,8 @@ export function itemMenu(item, context = {}) {
     song && item.src === 'sc' && menuRow('Outlined.Forum', t('sc_comments'), close(() => comments(item))),
     shareUrl(item) && menuRow('Outlined.Share', t('share'), close(() => share(item))),
     context.home && menuRow('Outlined.VisibilityOff', t('hide_from_home'), close(() => ((lib.hidden = [slim(item), ...lib.hidden]), save('hidden')))),
+    !context.home && item.src !== 'local' && menuRow('Outlined.VisibilityOff', t('hide_from_library'), close(() => ((lib.hiddenLibrary = [slim(item), ...lib.hiddenLibrary]), save('hiddenLibrary')))),
+    song && menuRow('Outlined.Block', t(isDisliked(item) ? 'remove_dislike' : 'dislike_song'), close(() => toggleDislike(item))),
     item.artists?.[0]?.id && song && menuRow('Outlined.Block', t('block_artist'), close(() => ((lib.blocked = [{ ...item.artists[0], title: item.artists[0].name, type: 'artist', src: item.src }, ...lib.blocked]), save('blocked'))), item.artists[0].name),
     song && menuRow('Outlined.Info', t('song_details'), close(() => details(item))),
     item.src === 'local' && menuRow('Outlined.Edit', t('rename'), close(() => renamePlaylist(item.id))),

@@ -57,7 +57,7 @@ export function bind(el, name, fn) {
 export const isIos = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const DEFAULTS = {
   appLanguage: 'SYSTEM', contentLanguage: 'SYSTEM', contentCountry: 'SYSTEM', hideExplicit: false, explicitOnly: false,
-  hideVideoSongs: false, hideShortSongs: false, minimumSongDurationSeconds: 30,
+  hideVideoSongs: false, hidePodcasts: false, hideShortSongs: false, minimumSongDurationSeconds: 30,
   materialYouEnabled: true, dynamicTheme: true, uiEnhancements: true, themeMode: 'AUTO', selectedThemeColor: '#6750a4',
   themePaletteStyle: 'TONAL_SPOT', libraryGridColumns: 2, densityScaleFactor: 1,
   miniPlayerType: 'EXPRESSIVE', showExpressiveMiniPlayerPreviousButton: true, showExpressiveMiniPlayerPlayPauseButton: true,
@@ -74,6 +74,7 @@ export const DEFAULTS = {
   mobileMusicSearchSource: 'AUTO', slimNavBar: false, floatingNavBar: false, defaultOpenTab: 'HOME',
   showLikedPlaylist: true, showDownloadedPlaylist: true, showTopPlaylist: true, libraryFilter: 'ALL', librarySort: 'RECENTLY_ADDED',
   libraryGrid: true, bitChordAddons: [], soundCloudSession: '', soundCloudProfile: null, listenBrainzToken: '', listenBrainzEnabled: false,
+  spotifySearchEnabled: false, onboardingDone: false, homeSectionVisibility: {}, homeSectionTitles: [],
   listenBrainzUsername: '', listenBrainzUseNowPlaying: true, matchYouTubeOnSoundCloud: isIos, searchHistory: [], lyricsOffsets: {},
   discordEnabled: false, discordPreset: 'METROWAVE', discordDetails: '', discordState: '', discordListening: false, discordCover: false, discordTime: true,
 };
@@ -133,7 +134,8 @@ export const audioStore = {
   del: (id) => tx('audio', 'readwrite', (s) => s.delete(id)),
   clear: () => tx('audio', 'readwrite', (s) => s.clear()),
 };
-const COLLECTIONS = { liked: [], playlists: [], saved: [], songs: [], history: [], plays: [], downloads: [], pinned: [], hidden: [], blocked: [], queue: null };
+const COLLECTIONS = { liked: [], playlists: [], saved: [], songs: [], history: [], plays: [], downloads: [], pinned: [], hidden: [], hiddenLibrary: [], blocked: [], blockedSongs: [], queue: null };
+export const lastProblem = { text: null };
 export const lib = structuredClone(COLLECTIONS);
 export async function loadLibrary() {
   for (const key of Object.keys(COLLECTIONS)) {
@@ -203,6 +205,18 @@ const EXTRA = {
     x_update: 'A new version is ready', x_reload: 'Reload', x_tap_video: 'Tap the video to start playback', x_storage: 'Storage', x_used: 'Used space', x_no_match: 'No matching recording was found',
     x_download_no: 'This source does not allow saving for offline use', x_signed_in: 'Signed in', x_delete_all: 'Delete all data', x_delete_all_q: 'Delete the library, history, downloads and settings from this device?',
     x_lb_help: 'Paste the user token from listenbrainz.org/settings.', x_untrusted: 'Only add addons you trust. Their server sees what you search for.', x_from: 'Source', x_lyrics_plain: 'These lyrics are not synced',
+    podcasts: 'Podcasts', episodes: 'Episodes', profiles: 'Profiles', filter_podcasts: 'Podcasts', filter_episodes: 'Episodes', filter_profiles: 'Profiles',
+    filter_featured_playlists: 'Featured playlists', filter_community_playlists: 'Community playlists', top_results: 'Top results',
+    search_more_from_youtube_music: 'More from YouTube Music', dislike_song: 'Dislike song', remove_dislike: 'Remove dislike',
+    blocked_songs: 'Blocked songs', blocked_songs_desc: 'Restore songs you disliked or blocked', blocked_songs_empty: 'No blocked songs',
+    hidden_library_items: 'Hidden library items', hidden_library_items_desc: 'Show and unhide items hidden from Library.', hidden_library_items_empty: 'No hidden library items',
+    hide_from_library: 'Hide from Library', hide_podcasts: 'Hide podcasts', hide_podcasts_desc: 'Hide podcasts and episodes from browsing, search, and playback',
+    settings_home_sections: 'Home sections', settings_home_sections_description: 'Choose which sections appear on the home page',
+    spotify_search: 'Search Spotify', spotify_search_desc: 'Include Spotify in automatic search when a Spotify account is connected',
+    onboarding_welcome: 'Welcome to MetroWave', onboarding_welcome_desc: 'SoundCloud, YouTube Music and Spotify in one player.',
+    onboarding_accounts_title: 'Bring your music', onboarding_accounts_description: 'Connect an account so Home and speed dial start with music you already love. You can also do this later in Settings.',
+    onboarding_accounts_youtube_music: 'Your playlists, likes and recommendations', onboarding_accounts_spotify: 'Your top tracks, likes and playlists',
+    onboarding_accounts_soundcloud: 'Your liked songs, playlists and follows', onboarding_next: 'Continue', onboarding_skip: 'Skip', onboarding_done: 'Start listening',
   },
   pl: {
     x_token_help: 'Gdy okno logowania nie działa: zaloguj się na soundcloud.com w przeglądarce, otwórz narzędzia deweloperskie (F12), Application, Cookies i skopiuj wartość oauth_token.',
@@ -224,6 +238,18 @@ const EXTRA = {
     x_update: 'Nowa wersja jest gotowa', x_reload: 'Odśwież', x_tap_video: 'Dotknij wideo, aby rozpocząć odtwarzanie', x_storage: 'Pamięć', x_used: 'Zajęte miejsce', x_no_match: 'Nie znaleziono pasującego nagrania',
     x_download_no: 'To źródło nie pozwala na zapis offline', x_signed_in: 'Zalogowano', x_delete_all: 'Usuń wszystkie dane', x_delete_all_q: 'Usunąć bibliotekę, historię, pobrane utwory i ustawienia z tego urządzenia?',
     x_lb_help: 'Wklej token użytkownika z listenbrainz.org/settings.', x_untrusted: 'Dodawaj tylko dodatki, którym ufasz. Ich serwer widzi, czego szukasz.', x_from: 'Źródło', x_lyrics_plain: 'Ten tekst nie jest zsynchronizowany',
+    podcasts: 'Podcasty', episodes: 'Odcinki', profiles: 'Profile', filter_podcasts: 'Podcasty', filter_episodes: 'Odcinki', filter_profiles: 'Profile',
+    filter_featured_playlists: 'Polecane playlisty', filter_community_playlists: 'Playlisty społeczności', top_results: 'Najlepsze wyniki',
+    search_more_from_youtube_music: 'Więcej z YouTube Music', dislike_song: 'Nie lubię', remove_dislike: 'Usuń z nielubianych',
+    blocked_songs: 'Zablokowane utwory', blocked_songs_desc: 'Przywróć utwory, których nie lubisz lub które zablokowałeś', blocked_songs_empty: 'Brak zablokowanych utworów',
+    hidden_library_items: 'Ukryte elementy biblioteki', hidden_library_items_desc: 'Przywróć elementy ukryte w bibliotece.', hidden_library_items_empty: 'Brak ukrytych elementów biblioteki',
+    hide_from_library: 'Ukryj w bibliotece', hide_podcasts: 'Ukryj podcasty', hide_podcasts_desc: 'Ukryj podcasty i odcinki w przeglądaniu, wyszukiwaniu i odtwarzaniu',
+    settings_home_sections: 'Sekcje strony głównej', settings_home_sections_description: 'Wybierz, które sekcje pojawiają się na stronie głównej',
+    spotify_search: 'Szukaj na Spotify', spotify_search_desc: 'Dołącz Spotify do automatycznego wyszukiwania, gdy konto Spotify jest połączone',
+    onboarding_welcome: 'Witaj w MetroWave', onboarding_welcome_desc: 'SoundCloud, YouTube Music i Spotify w jednym odtwarzaczu.',
+    onboarding_accounts_title: 'Przynieś swoją muzykę', onboarding_accounts_description: 'Połącz konto, aby strona główna i szybki wybór zaczynały od muzyki, którą już lubisz. Możesz to zrobić później w Ustawieniach.',
+    onboarding_accounts_youtube_music: 'Twoje playlisty, polubienia i rekomendacje', onboarding_accounts_spotify: 'Najczęściej słuchane, polubienia i playlisty',
+    onboarding_accounts_soundcloud: 'Twoje polubione, playlisty i obserwowani', onboarding_next: 'Dalej', onboarding_skip: 'Pomiń', onboarding_done: 'Zacznij słuchać',
     sc_comments: 'Komentarze', add_to_library: 'Dodaj do biblioteki', hide_from_home: 'Ukryj na stronie głównej', hidden_home_items: 'Ukryte na stronie głównej', hidden_home_items_desc: 'Przywróć elementy ukryte na stronie głównej.', hidden_home_items_empty: 'Nic nie jest ukryte', show_again: 'Pokaż ponownie', theme_palette_content: 'Zawartość', soundcloud_recently_played: 'Ostatnio odtwarzane', prefer_word_synced_lyrics: 'Preferuj teksty słowo po słowie', settings_library_grid_columns: 'Kolumny w bibliotece', bitchord_addon_lossless_route: 'Wymaga potwierdzonego wyjścia bezstratnego, niedostępnego w tej wersji.', bitchord_addon_add: 'Dodaj dodatek', bitchord_addon_url: 'Adres dodatku lub manifestu', bitchord_addon_priority: 'Włączone dodatki są sprawdzane od góry do dołu, przed SoundCloud.', bitchord_addon_invalid_url: 'Wpisz adres HTTPS dodatku lub manifestu.', bitchord_addon_invalid_manifest: 'Pod tym adresem nie ma dodatku z wyszukiwarką muzyki.', bitchord_addon_auth: 'Ten dodatek wymaga autoryzacji, której nie obsługujemy.', bitchord_addon_duplicate: 'Ten dodatek jest już zainstalowany.', bitchord_addon_network: 'Nie udało się połączyć z dodatkiem.', bitchord_addon_enable: 'Włącz %1$s', bitchord_addon_remove: 'Usunąć %1$s?',
     bitchord_addons: 'Dodatki', bitchord_addons_summary: 'Dodatkowe źródła muzyki', soundcloud_account: 'Konto SoundCloud', soundcloud_token_login: 'Zaloguj się tokenem SoundCloud', soundcloud_sign_in: 'Zaloguj się do SoundCloud',
   },

@@ -135,11 +135,11 @@ export function home() {
     lib.plays.forEach((p) => lastPlay.has(p.id) || lastPlay.set(p.id, p.at));
     const forgotten = lib.liked.filter((s) => (lastPlay.get(s.id) || s.addedAt || 0) < old).slice(0, 20);
     local.replaceChildren(...[
-      dial.length > 2 && h('section.shelf', {}, sectionTitle(t('speed_dial')), dialGrid(dial)),
-      recent.length && shelfView({ title: t('soundcloud_recently_played'), items: recent.slice(0, 20), open: () => go({ name: 'history' }) }),
-      quick.length && shelfView({ title: t('quick_picks'), items: quick, grid: true, shuffle: true }),
-      ranked.length > 3 && shelfView({ title: t('keep_listening'), items: ranked.slice(0, 20) }),
-      forgotten.length > 3 && shelfView({ title: t('forgotten_favorites'), items: forgotten }),
+      homeOn('speed_dial') && dial.length > 2 && h('section.shelf', {}, sectionTitle(t('speed_dial')), dialGrid(dial)),
+      homeOn('recent') && recent.length && shelfView({ title: t('soundcloud_recently_played'), items: recent.slice(0, 20), open: () => go({ name: 'history' }) }),
+      homeOn('quick_picks') && quick.length && shelfView({ title: t('quick_picks'), items: quick, grid: true, shuffle: true }),
+      homeOn('keep_listening') && ranked.length > 3 && shelfView({ title: t('keep_listening'), items: ranked.slice(0, 20) }),
+      homeOn('forgotten') && forgotten.length > 3 && shelfView({ title: t('forgotten_favorites'), items: forgotten }),
     ].filter(Boolean));
   };
   let quick = [];
@@ -174,7 +174,12 @@ export function home() {
     }
     const tabs = ytPage?.chips?.length ? ytPage.chips : null;
     if (tabs && useYt) remote.prepend(chips(tabs.map((c) => [c.params, c.title]), chip, (v) => ((chip = v && !tabs.find((c) => c.params === v)?.selected ? v : null), load())));
-    const paint = (list) => (sections.push(...list), list.map(shelfView).filter(Boolean));
+    const paint = (list) => {
+      const titles = [...new Set([...(settings.homeSectionTitles || []), ...list.map((s) => s.title).filter(Boolean)])];
+      if (titles.join('\n') !== (settings.homeSectionTitles || []).join('\n')) settings.homeSectionTitles = titles;
+      sections.push(...list);
+      return list.filter((s) => homeOn(s.title)).map(shelfView).filter(Boolean);
+    };
     let next = { sc: scPage?.next, yt: ytPage?.next };
     remote.append(...paint(good.flatMap((p) => p.sections)));
     paintLocal();
@@ -200,7 +205,9 @@ export function home() {
   // The first answer about the account may arrive before or after the page was loaded.
   let personal = ytAccount.connected;
   on('youtube', () => personal !== ytAccount.connected && ((personal = ytAccount.connected), /AUTO|YOUTUBE_MUSIC/.test(settings.mobileMusicSearchSource) && load()));
-  on('library', (k) => ['pinned', 'hidden', 'blocked', 'playlists', 'history'].includes(k) && paintLocal());
+  on('library', (k) => ['pinned', 'hidden', 'hiddenLibrary', 'blocked', 'blockedSongs', 'playlists', 'history'].includes(k) && paintLocal());
+  on('setting:homeSectionVisibility', () => (paintLocal(), load()));
+  on('setting:hidePodcasts', load);
   addEventListener('online', () => !sections.length && load());
   load();
   loadQuick();
@@ -236,7 +243,8 @@ export function browse({ id, params, title }) {
 }
 
 /* ================= Search ================= */
-const FILTERS = [['SONG', 'songs'], ['VIDEO', 'filter_videos'], ['ARTIST', 'artists'], ['ALBUM', 'albums'], ['PLAYLIST', 'playlists'], ['ADDONS', 'bitchord_addons']];
+const FILTERS = [['SONG', 'songs'], ['VIDEO', 'filter_videos'], ['ARTIST', 'artists'], ['ALBUM', 'albums'], ['FEATURED', 'filter_featured_playlists'], ['PLAYLIST', 'playlists'], ['PODCAST', 'filter_podcasts'], ['EPISODE', 'filter_episodes'], ['PROFILE', 'filter_profiles'], ['ADDONS', 'bitchord_addons']];
+const homeOn = (key) => settings.homeSectionVisibility[key] !== false;
 export function search({ q } = {}) {
   const input = h('input', { type: 'search', placeholder: t('search'), 'aria-label': t('search'), enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const clear = iconBtn('Default.Close', t('clear'), () => ((input.value = ''), typed(), input.focus()));
@@ -283,7 +291,11 @@ export function search({ q } = {}) {
     if (!settings.pauseSearchHistory && !/^https?:/.test(value)) settings.searchHistory = [value, ...settings.searchHistory.filter((x) => x !== value)].slice(0, 10);
     results();
   }
-  const catalogues = () => ({ AUTO: ['sc', 'yt'], SOUNDCLOUD: ['sc'], YOUTUBE_MUSIC: ['yt'], SPOTIFY: ['sp'] })[settings.mobileMusicSearchSource];
+  const catalogues = () => {
+    if (settings.mobileMusicSearchSource !== 'AUTO') return { SOUNDCLOUD: ['sc'], YOUTUBE_MUSIC: ['yt'], SPOTIFY: ['sp'] }[settings.mobileMusicSearchSource];
+    const catalogs = ytAccount.connected ? ['yt', 'sc'] : ['sc', 'yt'];
+    return settings.spotifySearchEnabled && spAccount.connected ? ['sp', ...catalogs] : [...catalogs, ...(spAccount.connected ? ['sp'] : [])];
+  };
   async function results() {
     const my = ++run, value = submitted;
     body.replaceChildren(h('div.center', {}, spinner()));
@@ -304,9 +316,10 @@ export function search({ q } = {}) {
         const order = catalogues();
         if (order[0] === 'sp' && !spAccount.connected) return body.replaceChildren(spotifySignIn());
         let error;
-        for (const src of filter === 'VIDEO' ? ['yt'] : order) {
+        const ytOnly = ['VIDEO', 'FEATURED', 'PODCAST', 'EPISODE', 'PROFILE'].includes(filter);
+        for (const src of ytOnly ? ['yt'] : order) {
           try {
-            const hit = await deadline(CATALOGUE[src].search(value, filter), order.length > 1 ? 7000 : 15000);
+            const hit = await deadline(CATALOGUE[src].search(value, src !== 'yt' && (filter === 'FEATURED' || filter === 'COMMUNITY') ? 'PLAYLIST' : filter), order.length > 1 ? 7000 : 15000);
             page ||= { ...hit, src };
             if (hit.items.length) {
               page = { ...hit, src };
@@ -320,12 +333,33 @@ export function search({ q } = {}) {
       }
       if (!alive()) return;
       from = page.src;
+      if (!filter && from === 'sc') {
+        const extra = await deadline(youTube.search(value, 'SONG'), 5000).catch(() => null);
+        if (!alive()) return;
+        const known = new Set((page.items || []).filter((i) => i.type === 'song').map((i) => (i.title + ' ' + artistLine(i)).toLowerCase()));
+        const moreYt = (extra?.items || []).filter((i) => i.type === 'song' && !known.has((i.title + ' ' + artistLine(i)).toLowerCase()));
+        if (moreYt.length) {
+          const summaries = [...(page.summaries || [])];
+          const at = summaries.findIndex((s) => s.title === t('songs'));
+          summaries.splice(at >= 0 ? at + 1 : summaries.length, 0, { title: t('search_more_from_youtube_music'), items: moreYt });
+          page.summaries = summaries;
+        }
+      }
+      const tabs = FILTERS.filter(([id]) => (settings.mobileMusicSearchSource !== 'SPOTIFY' || id === 'SONG' || id === 'ADDONS') && (id !== 'ADDONS' || settings.bitChordAddons.some((a) => a.enabled)) && (!['VIDEO', 'FEATURED', 'PODCAST', 'EPISODE', 'PROFILE'].includes(id) || settings.mobileMusicSearchSource !== 'SOUNDCLOUD') && (id !== 'VIDEO' || !settings.hideVideoSongs) && (!['PODCAST', 'EPISODE'].includes(id) || !settings.hidePodcasts));
+      const fromLine = page.src && h('p.label-m.dim.from', {}, icon({ sc: 'Brand.SoundCloud', sp: 'Brand.Spotify' }[page.src] || 'Brand.YouTubeMusic', 16), { sc: 'SoundCloud', sp: 'Spotify' }[page.src] || 'YouTube Music');
+      if (!filter && page.summaries?.length) {
+        const groups = page.summaries.map((s) => {
+          const items = visible(s.items);
+          return items.length ? h('section.shelf', {}, sectionTitle(s.title), h('div.list', {}, items.map((i) => row(i)))) : null;
+        }).filter(Boolean);
+        body.replaceChildren(chips(tabs.map(([id, key]) => [id, t(key)]), filter, (v) => ((filter = v), results())), fromLine || '', ...(groups.length ? groups : [empty('Outlined.Search', t('search_no_results'))]));
+        return;
+      }
       const list = h('div.list');
       const add = (items) => list.append(...visible(items).map((i) => row(i)));
       add(page.items);
-      const tabs = FILTERS.filter(([id]) => (settings.mobileMusicSearchSource !== 'SPOTIFY' || id === 'SONG' || id === 'ADDONS') && (id !== 'ADDONS' || settings.bitChordAddons.some((a) => a.enabled)) && (id !== 'VIDEO' || settings.mobileMusicSearchSource !== 'SOUNDCLOUD'));
       let next = page.next;
-      body.replaceChildren(chips(tabs.map(([id, key]) => [id, t(key)]), filter, (v) => ((filter = v), results())), page.src && h('p.label-m.dim.from', {}, icon({ sc: 'Brand.SoundCloud', sp: 'Brand.Spotify' }[page.src] || 'Brand.YouTubeMusic', 16), { sc: 'SoundCloud', sp: 'Spotify' }[page.src] || 'YouTube Music') || '', page.items.length ? list : empty('Outlined.Search', t('search_no_results')));
+      body.replaceChildren(chips(tabs.map(([id, key]) => [id, t(key)]), filter, (v) => ((filter = v), results())), fromLine || '', page.items.length ? list : empty('Outlined.Search', t('search_no_results')));
       if (next) body.append(sentinel(async () => {
         const more = await CATALOGUE[from].search(value, filter, next);
         if (!alive()) return false;
@@ -389,20 +423,22 @@ export function library() {
     const field = h('input.field', { type: 'search', placeholder: t('search'), 'aria-label': t('search') });
     field.value = query;
     field.addEventListener('input', () => ((query = field.value.toLowerCase()), paint()));
-    head.replaceChildren(chips([['TRACKS', t('songs')], ['PLAYLISTS', t('playlists')], ['ALBUMS', t('albums')], ['ARTISTS', t('artists')]], settings.libraryFilter, (v) => (settings.libraryFilter = v || 'ALL')),
+    head.replaceChildren(chips([['TRACKS', t('songs')], ['PLAYLISTS', t('playlists')], ['ALBUMS', t('albums')], ['ARTISTS', t('artists')], ...(!settings.hidePodcasts ? [['PODCASTS', t('podcasts')]] : [])], settings.libraryFilter, (v) => (settings.libraryFilter = v || 'ALL')),
       h('div.lib-tools', {}, sort, h('span.grow'), iconBtn('Default.Add', t('new_playlist'), (e) => dropdown(e.currentTarget, [{ icon: 'Default.Add', label: t('new_playlist'), run: () => newPlaylist() }, { icon: 'Outlined.Link', label: t('x_import_link'), run: importLink }]), 'soft'),
         iconBtn(searching ? 'Default.Close' : 'Default.Search', t('search'), () => ((searching = !searching), (query = ''), paintHead(), paint(), searching && head.querySelector('input').focus()), 'soft'),
         iconBtn(settings.libraryGrid ? 'Outlined.List' : 'Default.GridView', t(settings.libraryGrid ? 'list_view' : 'grid_view'), () => (settings.libraryGrid = !settings.libraryGrid), 'soft')), searching ? field : '');
   }
   function paint() {
     const f = settings.libraryFilter;
-    const match = (i) => !query || (i.title + ' ' + artistLine(i)).toLowerCase().includes(query);
+    const hiddenLib = new Set(lib.hiddenLibrary.map((i) => i.id));
+    const match = (i) => !hiddenLib.has(i.id) && (!query || (i.title + ' ' + artistLine(i)).toLowerCase().includes(query));
     if (f === 'TRACKS') {
-      const songs = sorted([...new Map([...lib.liked, ...lib.downloads].map((s) => [s.id, s])).values()].filter(match));
+      const blockedSongs = new Set(lib.blockedSongs.map((s) => s.id));
+      const songs = sorted([...new Map([...lib.liked, ...lib.downloads].map((s) => [s.id, s])).values()].filter((s) => match(s) && !blockedSongs.has(s.id)));
       return list.replaceChildren(songs.length ? h('div.list', {}, songs.map((s, n) => row(s, { tap: () => playSongs(songs, n, { title: t('filter_library') }) }))) : empty('Outlined.FavoriteBorder', t('liked_songs_empty'), t('liked_songs_empty_hint')));
     }
     const wants = (type) => f === 'ALL' || f === type;
-    const items = sorted([...(wants('PLAYLISTS') ? [...lib.playlists.map(playlistItem), ...lib.saved.filter((i) => i.type === 'playlist'), ...remote] : []), ...(wants('ALBUMS') ? lib.saved.filter((i) => i.type === 'album') : []), ...(wants('ARTISTS') ? lib.saved.filter((i) => i.type === 'artist') : [])].filter(match));
+    const items = sorted([...(wants('PLAYLISTS') ? [...lib.playlists.map(playlistItem), ...lib.saved.filter((i) => i.type === 'playlist'), ...remote.filter((i) => i.type !== 'podcast')] : []), ...(wants('ALBUMS') ? lib.saved.filter((i) => i.type === 'album') : []), ...(wants('ARTISTS') ? lib.saved.filter((i) => i.type === 'artist') : []), ...(wants('PODCASTS') && !settings.hidePodcasts ? [...lib.saved.filter((i) => i.type === 'podcast'), ...remote.filter((i) => i.type === 'podcast')] : [])].filter(match));
     const autos = wants('PLAYLISTS') ? autoLists().filter(match) : [];
     const open = (i) => () => (i.auto ? go({ name: 'auto', id: i.id }) : openItem(i));
     const cells = [...autos, ...new Map(items.map((i) => [i.id, i])).values()];
@@ -416,12 +452,14 @@ export function library() {
     if (settings.soundCloudSession) scAccount.playlists().then(add).catch(() => {});
     if (spAccount.connected) spAccount.playlists().then(add).catch(() => {});
     if (ytAccount.connected) ytAccount.playlists().then(add).catch(() => {});
+    if (ytAccount.connected) ytAccount.podcasts().then(add).catch(() => {});
   };
   on('setting', (k) => /^library|^show.*Playlist$/.test(k) && (paintHead(), paint()));
   on('setting:soundCloudSession', () => (account(), paint()));
   on('spotify', () => (account(), paint()));
   on('youtube', () => (account(), paint()));
-  on('library', (k) => ['liked', 'playlists', 'saved', 'downloads'].includes(k) && paint());
+  on('library', (k) => ['liked', 'playlists', 'saved', 'downloads', 'hiddenLibrary'].includes(k) && paint());
+  on('setting:hidePodcasts', () => (paintHead(), paint()));
   paintHead();
   paint();
   account();

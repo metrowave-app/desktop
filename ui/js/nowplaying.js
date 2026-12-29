@@ -1,8 +1,8 @@
 /* MetroWave Desktop - mini player, full player, queue and lyrics. GPL-3.0 */
-import { h, icon, t, on, emit, settings, time, thumb, artistLine, isLiked } from './core.js';
+import { h, icon, t, on, emit, settings, time, thumb, artistLine, isLiked, isSaved } from './core.js';
 import { P, current, toggle, next, previous, seek, clock, toggleShuffle, toggleRepeat, toggleLike, jump, removeAt, move } from './player.js';
 import { lyrics } from './api.js';
-import { iconBtn, button, artwork, itemMenu, menuRow, sheet, share, sleepTimer, tempo, comments, openArtist, addToPlaylist, spinner, empty, press, prompt, overlayOpen } from './ui.js';
+import { iconBtn, button, artwork, itemMenu, menuRow, sheet, share, sleepTimer, tempo, comments, openArtist, addToPlaylist, spinner, empty, press, prompt, overlayOpen, followArtist, artistItem } from './ui.js';
 
 let open = false;
 let showLyrics = false;
@@ -109,6 +109,7 @@ const bar = slider();
 const ui = {
   bg: h('div.player-bg'), art: h('div.player-art'), title: h('button.player-title.headline-s', { type: 'button' }), artist: h('div.player-artist'),
   like: h('button', { type: 'button' }), share: h('button', { type: 'button', 'aria-label': t('share'), onclick: () => share(current()) }, icon('Outlined.Share', 20)),
+  follow: h('button.follow', { type: 'button' }),
   prev: h('button.side', { type: 'button', 'aria-label': t('previous'), onclick: () => previous() }, icon('Rounded.SkipPrevious', 24)),
   play: h('button.main', { type: 'button', onclick: () => toggle() }), next: h('button.side', { type: 'button', 'aria-label': t('next'), onclick: () => next() }, icon('Rounded.SkipNext', 24)),
   lyrics: h('div.lyrics', { tabindex: '-1' }), line: h('div.active-line.title-m'), stage: h('div.stage'), mode: h('div.mode'), error: h('div.player-error.body-m', { role: 'alert' }),
@@ -124,12 +125,17 @@ const small = h('div.small-art');
 const full = h('section.player', { 'aria-label': t('now_playing'), 'aria-hidden': 'true', inert: true }, ui.bg, h('div.player-in', {},
   h('div.player-top', {}, iconBtn('Outlined.KeyboardArrowDown', t('collapse'), () => closePlayer(), 'round'), ui.mode, h('span.source.label-m')),
   h('div.player-main', {}, ui.stage), h('div.player-controls', {}, ui.line,
-    h('div.player-head', {}, small, h('div.player-names', {}, ui.title, ui.artist), h('div.like-share', {}, ui.like, ui.share)), ui.error,
+    h('div.player-head', {}, small, h('div.player-names', {}, ui.title, h('div.player-by', {}, ui.artist, ui.follow)), h('div.like-share', {}, ui.like, ui.share)), ui.error,
     bar.el, h('div.primary', {}, ui.prev, ui.play, ui.next),
     h('div.bottom-controls', {}, h('div.connected', {}, Object.values(group)), iconBtn('Default.MoreVert', t('more_options'), playerMenu, 'round soft')))));
 ui.stage.append(ui.art, ui.lyrics);
 swipe(ui.art, () => settings.swipeThumbnail);
 ui.like.addEventListener('click', () => toggleLike(current()));
+const mainArtist = () => {
+  const a = current()?.artists?.find((x) => x.id);
+  return a && artistItem(a, current().src);
+};
+ui.follow.addEventListener('click', () => mainArtist() && followArtist(mainArtist()));
 ui.title.addEventListener('click', () => current()?.album?.id && (closePlayer(), emit('go', { name: 'collection', item: { ...current().album, title: current().album.name, type: 'album', src: current().src, artists: current().artists, thumb: current().thumb } })));
 let tapAt = 0;
 ui.art.addEventListener('click', (e) => {
@@ -231,6 +237,13 @@ export function sync() {
     lineData = null;
     ui.line.textContent = '';
     if (showLyrics || settings.showLyricsOnPlayer) loadLyrics();
+  }
+  const artist = mainArtist();
+  ui.follow.hidden = !artist;
+  if (artist) {
+    ui.follow.textContent = t(isSaved(artist) ? 'subscribed' : 'subscribe');
+    ui.follow.classList.toggle('on', isSaved(artist));
+    ui.follow.setAttribute('aria-pressed', String(isSaved(artist)));
   }
   const liked = isLiked(song);
   const play = icon(P.playing ? 'Rounded.Pause' : 'Rounded.PlayArrow', 28);
