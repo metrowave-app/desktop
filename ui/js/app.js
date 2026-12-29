@@ -7,9 +7,7 @@ const [{ restore }, screens, { settingsScreen }, { mountPlayer, closePlayer, pla
 ]);
 
 import { mountDesktop } from './desktop.js';
-import { signIn } from './accounts.js';
-import { button, overlay } from './ui.js';
-import { spAccount, ytAccount } from './api.js';
+import { showOnboarding } from './onboarding.js';
 
 const TABS = [['home', 'home', 'Home', screens.home], ['search', 'search', 'Search', screens.search], ['library', 'library', 'LibraryMusic', screens.library]];
 const ROUTES = { artist: screens.artist, collection: screens.collectionScreen, auto: screens.autoScreen, browse: screens.browse, tracks: screens.tracks, history: screens.history_, statistics: screens.statistics, settings: settingsScreen };
@@ -125,21 +123,4 @@ document.documentElement.classList.add('ready');
 addEventListener('offline', () => ui.toast(t('x_offline_shell')));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 mountDesktop({ openTab: (id) => (stack.length && (history.go(-stack.length), popTo(0)), openTab(id)) });
-if (!settings.onboardingDone) {
-  let step = 0;
-  const body = h('div.onboard');
-  const paint = () => {
-    if (step === 0) {
-      body.replaceChildren(h('img', { src: 'icons/icon-192.png', alt: '', width: 72, height: 72 }), h('h1.headline-s', {}, t('onboarding_welcome')), h('p.body-m.dim', {}, t('onboarding_welcome_desc')),
-        h('div.btn-row', {}, button(t('onboarding_next'), () => ((step = 1), paint()), 'filled'), button(t('onboarding_skip'), finish, 'text')));
-    } else {
-      const row = (id, name, note, connected) => h('button.set-row', { type: 'button', onclick: () => signIn(id) }, h('span.set-text', {}, h('span.body-l', {}, name), h('span.body-s.dim', {}, connected ? t('x_signed_in') : note)));
-      body.replaceChildren(h('h1.headline-s', {}, t('onboarding_accounts_title')), h('p.body-m.dim', {}, t('onboarding_accounts_description')),
-        h('div.group', {}, row('soundcloud', 'SoundCloud', t('onboarding_accounts_soundcloud'), !!settings.soundCloudProfile), row('youtube', t('import_source_youtube_music'), t('onboarding_accounts_youtube_music'), ytAccount.connected), row('spotify', t('import_provider_spotify'), t('onboarding_accounts_spotify'), spAccount.connected)),
-        h('div.btn-row', {}, button(t('onboarding_done'), finish, 'filled')));
-    }
-  };
-  const finish = () => ((settings.onboardingDone = true), o.close());
-  const o = overlay('dialog', [body], { label: t('onboarding_welcome'), onclose: () => (settings.onboardingDone = true) });
-  paint();
-}
+showOnboarding();
